@@ -4,7 +4,7 @@ from collections import OrderedDict
 from lxml import etree as ET
 import json
 
-from PyQt5.QtCore import QPointF, Qt, QSize, QPoint
+from PyQt5.QtCore import QPointF, Qt, QSize, QPoint, QRectF, QSizeF
 from PyQt5.QtWidgets import QFileDialog, QGraphicsRectItem, QListWidget
 from PyQt5.QtGui import QTransform
 
@@ -131,20 +131,36 @@ def yolo_to_bbox(x: float, y: float, w: float, h: float, scaled_h: int, scaled_w
 
     return x1, y1, x2, y2
 
+def item_scene_rect(item: QGraphicsRectItem, scaled_size: QSize) -> QRectF:
+    """Return the box's real position on the scaled pixmap.
+
+    Uses rect() mapped to scene so that moving (pos) is included and the pen width is not,
+    normalizes reverse-dragged rects, and clips the result to the pixmap.
+
+    Args:
+        item: The rectangle item drawn on the pixmap.
+        scaled_size: Size of the scaled pixmap shown in the view.
+
+    Returns:
+        The rect in scaled pixmap coordinates, always with non-negative width and height.
+    """
+    pixmap_rect = QRectF(QPointF(0, 0), QSizeF(scaled_size))
+    return item.mapRectToScene(item.rect()).normalized().intersected(pixmap_rect)
+
 def box_to_yolo(img_h: int, img_w: int, box: QGraphicsRectItem) -> Tuple[float, float, float, float]:
-    center_x = box.boundingRect().center().x()
-    center_y = box.boundingRect().center().y()
+    rect = item_scene_rect(box, QSize(img_w, img_h))
 
-    x = center_x / img_w
-    y = center_y / img_h
-    width = box.boundingRect().width() / img_w
-    height = box.boundingRect().height() / img_h
+    x = rect.center().x() / img_w
+    y = rect.center().y() / img_h
+    width = rect.width() / img_w
+    height = rect.height() / img_h
 
-    return x, y, width, height
+    return tuple(min(max(val, 0.0), 1.0) for val in (x, y, width, height))
 
 def box_to_pascal(classes: str, box: QGraphicsRectItem, ori_size: QSize, scaled_size: QSize) -> dict:
-    xmin, ymin = to_orig_pos(box.boundingRect().topLeft(), scaled_size, ori_size)
-    xmax, ymax = to_orig_pos(box.boundingRect().bottomRight(), scaled_size, ori_size)
+    rect = item_scene_rect(box, scaled_size)
+    xmin, ymin = to_orig_pos(rect.topLeft(), scaled_size, ori_size)
+    xmax, ymax = to_orig_pos(rect.bottomRight(), scaled_size, ori_size)
     
     xmin, ymin, xmax, ymax = [max(0, val) for val in [xmin, ymin, xmax, ymax]]
     obj = {
@@ -193,8 +209,9 @@ def coco_annotations(file_name: Path, box_labels: QListWidget, classes_mapping: 
         if classes in classes_mapping:
             box = item.data(Qt.UserRole)
             
-            x1, y1 = to_orig_pos(box.boundingRect().topLeft(), scaled_size, ori_size)
-            x2, y2 = to_orig_pos(box.boundingRect().bottomRight(), scaled_size, ori_size)
+            rect = item_scene_rect(box, scaled_size)
+            x1, y1 = to_orig_pos(rect.topLeft(), scaled_size, ori_size)
+            x2, y2 = to_orig_pos(rect.bottomRight(), scaled_size, ori_size)
             x1, y1, x2, y2 = [max(0, val) for val in [x1, y1, x2, y2]]
             bbox = [float(x1), float(y1), float(x2-x1), float(y2-y1)]
 
