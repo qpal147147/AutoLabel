@@ -454,7 +454,7 @@
   <customwidget>
    <class>AlGraphicsView</class>
    <extends>QGraphicsView</extends>
-   <header>graphics/graphicsViews.h</header>
+   <header>ui/graphicsViews.h</header>
   </customwidget>
  </customwidgets>
  <resources/>

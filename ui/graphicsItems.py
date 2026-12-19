@@ -3,7 +3,12 @@ from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QKeyEvent, QPolygonF, QP
 from PyQt5.QtCore import Qt, QRectF, QLineF, QPoint
 from PyQt5.QtWidgets import QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
 
-from utils.general import track_changes
+ARROW_KEYS = (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down)
+
+
+def notify_modified(item: QGraphicsItem) -> None:
+    if item.scene() is not None:
+        item.scene().modified.emit()
 
 
 class AlRectItem(QGraphicsRectItem):
@@ -56,6 +61,8 @@ class AlRectItem(QGraphicsRectItem):
                 y += step
 
             self.setPos(x, y)
+            if event.key() in ARROW_KEYS:
+                notify_modified(self)
 
         return super().keyPressEvent(event)
 
@@ -143,8 +150,13 @@ class AlRectItem(QGraphicsRectItem):
         return super().mousePressEvent(event)
     
     # override
-    @track_changes
     def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        """Move the box, or resize it when a corner was grabbed in mousePressEvent.
+
+        While resizing, the grabbed corner follows the mouse but is kept inside the parent
+        pixmap, and the box never gets smaller than `minSize` pixels in either direction.
+        """
+        notify_modified(self)
         if self.corner_grabbed:
             parent_rect = self.parentItem().boundingRect()
             rect = self.rect()
@@ -207,20 +219,21 @@ class AlRectItem(QGraphicsRectItem):
         return [rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()]
     
 
-class AlStartItem(QGraphicsPolygonItem):
-    def __init__(self, parent=None, color: str="red") -> None:
+class AlPromptPoint(QGraphicsPolygonItem):
+    """A point telling SAM which area belongs to the object (positive) or not (negative)."""
+
+    def __init__(self, parent=None, positive: bool=True) -> None:
         super().__init__(parent)
         self.setFlags(QGraphicsPolygonItem.ItemIsMovable | 
                       QGraphicsPolygonItem.ItemIsSelectable |
                       QGraphicsItem.ItemSendsGeometryChanges |
                       QGraphicsItem.ItemIsFocusable)
-        self.classes = None
         self.initial_pos = self.pos()
+        self.positive = positive
+        self.color = Qt.green if positive else Qt.red
 
-        if color == "red":
-            self.color = Qt.red
-        elif color == "green":
-            self.color = Qt.green
+    def label(self) -> str:
+        return "positive" if self.positive else "negative"
     
     # override
     def paint(self, painter, option, widget=None) -> None:
@@ -253,6 +266,8 @@ class AlStartItem(QGraphicsPolygonItem):
                 y += step
 
             self.setPos(x, y)
+            if event.key() in ARROW_KEYS:
+                notify_modified(self)
 
         return super().keyPressEvent(event)
 
