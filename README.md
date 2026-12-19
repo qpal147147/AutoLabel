@@ -1,28 +1,30 @@
 # AutoLabel
- This project is developed using PyQt and is inspired by [SAM](https://github.com/facebookresearch/segment-anything), creating an automatic annotation system based on the concept of [LabelImg](https://github.com/heartexlabs/labelImg).
+A simple box annotation tool for object detection, built with PyQt.
+It works like [LabelImg](https://github.com/heartexlabs/labelImg), and uses [SAM 2.1](https://github.com/facebookresearch/sam2) to draw boxes from a few clicks.
 
 ## Features
-Similar functionalities to LabelImg (although very basic).
 
-### Annotate the rect box
+### Draw a box
+Drag on the image to draw a box, then pick a class.
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/annotate.gif" alt="Annotate" width="600" height="402">
 
-### Automated annotations with SAM
-1. Right mouse on the object you're interested in.
-  <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_1.gif" alt="Automated annotations" width="600" height="402">  
-  <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_2.gif" alt="Automated annotations" width="600" height="402">
-  
-2. Left mouse to exclude the objects you're not interested in.
-  <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_3.gif" alt="Automated annotations" width="600" height="402">
-   
-### Saving
-You can choose from three formats: `YOLO`, `Pascal VOC` and `COCO`, the default is `YOLO`.  
-***Notice:***
-- If you choose the `COCO` format, it must be consistent from the beginning, otherwise, you will only obtain annotations for a single image.
+### Draw a box with SAM
+1. Left click on the object to add a green point (part of the object).
+2. Right click to add a red point (not part of the object).
+3. Press `Space` to get the box.
 
-### Visualization
-You can place the annotations in the same directory as the images, and the labels file name must be same with image file name.  
-If it is in `COCO` format, put `annotations.json` in the directory.
+<img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_1.gif" alt="Automated annotations" width="600" height="402">
+<img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_2.gif" alt="Automated annotations" width="600" height="402">
+<img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_3.gif" alt="Automated annotations" width="600" height="402">
+
+### Save
+Three formats: `YOLO`, `Pascal VOC` and `COCO`. The default is `YOLO`.
+- YOLO: `image_name.txt`
+- Pascal VOC: `image_name.xml`
+- COCO: `annotations.json`, shared by all images in the folder.
+
+### Load
+Put the label files in the same folder as the images. They are loaded when you open an image.
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/visualization.gif" alt="Visualization" width="600" height="402">
 
 ### Hotkeys
@@ -30,41 +32,40 @@ If it is in `COCO` format, put `annotations.json` in the directory.
 | :--: | :--: |
 | D | Next image |
 | A | Previous image |
-| Space | Automatically predict rectangle box |
-| del | Delete the selected rectangle box |
-| Ctrl + S | Save annotations |
-| ↑→↓←  | Move the selected rectangle box |
+| Space | Get a box from the points (SAM) |
+| Del | Delete the selected item |
+| Ctrl + S | Save |
+| ↑→↓← | Move the selected box |
 
-## Environment
-- PyQt5
-- lxml
-- [Segment Anything](https://github.com/facebookresearch/segment-anything#installation)
-
-## Model
-| Name | Checkpoint |
-| :--: | :--: |
-| vit_h | [ViT-H SAM model](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth) |
-| vit_l | [ViT-L SAM model](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_l_0b3195.pth) |
-| vit_b | [ViT-B SAM model](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth) |
-
-Then modify the `name` and `path` [here](https://github.com/qpal147147/AutoLabel/blob/main/autoLabel.py#L24):
-```python
-self.sam = SA(model_name="vit_b", model_path="sam_vit_b_01ec64.pth")
+## Install
+```bash
+conda create -n autolabel python=3.14
+conda activate autolabel
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install --no-build-isolation -r requirements.txt
 ```
+The SAM 2.1 model is downloaded the first time you run the program.
 
 ## Usage
-1. Your directory must include `classes.txt` and you can edit the classes on your own.
+1. Edit `classes.txt`, one class per line.
    ```txt
    dog
    person
    cat
-   ...
    ```
 2. Run
-   ```python
+   ```bash
    python autoLabel.py
    ```
+   Options:
+   - `--model`: `tiny`, `small` (default), `base-plus` or `large`. Bigger is more accurate but slower.
+   - `--classes`: path to the class file. Default is `classes.txt`.
+
+## Test
+```bash
+pytest tests/
+```
 
 ## Reference
-- [segment-anything](https://github.com/facebookresearch/segment-anything)
+- [sam2](https://github.com/facebookresearch/sam2)
 - [labelImg](https://github.com/heartexlabs/labelImg)
