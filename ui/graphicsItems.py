@@ -57,6 +57,8 @@ class AlRectItem(QGraphicsRectItem):
         self.setAcceptHoverEvents(True)
         
         self.classes = None
+        self.source = None              # the annotation shown (original pixels), until the shape is edited
+        self.shape_edited = False
         self.initial_pos = self.pos()
         self.corner_grabbed = None      # record mouse pressed corner when resizing
 
@@ -158,6 +160,7 @@ class AlRectItem(QGraphicsRectItem):
         pixmap, and the box never gets smaller than `minSize` pixels in either direction.
         """
         if self.corner_grabbed:
+            self.shape_edited = True
             parent_rect = self.parentItem().boundingRect()
             rect = self.rect()
             mouse_pos = self.mapToScene(event.pos())
@@ -291,6 +294,9 @@ class AlPolygonItem(QGraphicsPathItem):
         self.setAcceptHoverEvents(True)
 
         self.classes = None
+        self.source = None              # the annotation shown (original pixels), until the shape is edited
+        self.shape_edited = False
+        self.keep_selected = True       # stays selected after a click, to edit its vertices
         self.parts = [list(part) for part in parts]     # in item coordinates
         self.initial_pos = self.pos()
         self.vertex_grabbed = None      # (part index, point index) while dragging a vertex
@@ -303,6 +309,12 @@ class AlPolygonItem(QGraphicsPathItem):
             path.addPolygon(QPolygonF(part))
             path.closeSubpath()
         self.setPath(path)
+
+    def vertices_editable(self) -> bool:
+        return self.isSelected()
+
+    def move_vertex(self, part_idx: int, point_idx: int, pos: QPointF) -> None:
+        self.parts[part_idx][point_idx] = pos
 
     def vertex_at(self, pos: QPointF, radius: float = 6) -> Optional[Tuple[int, int]]:
         for part_idx, part in enumerate(self.parts):
@@ -319,7 +331,7 @@ class AlPolygonItem(QGraphicsPathItem):
     # mouse selectable range: the polygon, plus the vertex handles when selected
     def shape(self) -> QPainterPath:
         path = QPainterPath(self.path())
-        if self.isSelected():
+        if self.vertices_editable():
             for part in self.parts:
                 for point in part:
                     path.addRect(QRectF(point.x() - 6, point.y() - 6, 12, 12))
@@ -349,7 +361,7 @@ class AlPolygonItem(QGraphicsPathItem):
 
     # override
     def hoverMoveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
-        near_vertex = self.isSelected() and self.vertex_at(event.pos()) is not None
+        near_vertex = self.vertices_editable() and self.vertex_at(event.pos()) is not None
         self.setCursor(Qt.PointingHandCursor if near_vertex else Qt.OpenHandCursor)
         return super().hoverMoveEvent(event)
 
@@ -369,7 +381,7 @@ class AlPolygonItem(QGraphicsPathItem):
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         if event.button() == Qt.LeftButton:
             self.setCursor(Qt.ClosedHandCursor)
-            self.vertex_grabbed = self.vertex_at(event.pos()) if self.isSelected() else None
+            self.vertex_grabbed = self.vertex_at(event.pos()) if self.vertices_editable() else None
             if self.vertex_grabbed is not None:
                 self.setFlag(QGraphicsItem.ItemIsMovable, False)
 
@@ -386,8 +398,9 @@ class AlPolygonItem(QGraphicsPathItem):
 
             part_idx, point_idx = self.vertex_grabbed
             self.prepareGeometryChange()
-            self.parts[part_idx][point_idx] = pos
+            self.move_vertex(part_idx, point_idx, pos)
             self.update_path()
+            self.shape_edited = True
 
         return super().mouseMoveEvent(event)
 
@@ -398,3 +411,59 @@ class AlPolygonItem(QGraphicsPathItem):
         self.setFlag(QGraphicsItem.ItemIsMovable, True)
 
         return super().mouseReleaseEvent(event)
+
+
+class AlRotatedRectItem(AlPolygonItem):
+    """A rotated box (4 corners). Drag a corner to resize it; the angle stays the same."""
+
+    def __init__(self, corners: List[QPointF], parent=None) -> None:
+        super().__init__([corners], parent)
+        self.keep_selected = False
+
+    def vertices_editable(self) -> bool:
+        return True     # corners can always be dragged, like AlRectItem
+
+    def move_vertex(self, part_idx: int, point_idx: int, pos: QPointF) -> None:
+        """Move one corner to `pos`, keeping the opposite corner fixed and the box a rectangle.
+
+        The box's axes are rebuilt each time as two exactly perpendicular unit vectors: u along
+        one edge leaving the opposite corner, v at 90 degrees to it. The new width and height are
+        the mouse offset measured along u and v, and the four corners are rebuilt from them, so
+        small errors never add up. The box never gets smaller than `minSize` pixels or flips over.
+        """
+        corners = self.parts[0]
+        origin = corners[(point_idx + 2) % 4]
+        u = corners[(point_idx + 3) % 4] - origin     # one edge leaving the opposite corner
+        u_len = QLineF(QPointF(), u).length()
+        if u_len == 0:
+            return
+        u = u / u_len
+        v = QPointF(-u.y(), u.x())                      # perpendicular, on the side of the other edge
+        if QPointF.dotProduct(v, corners[(point_idx + 1) % 4] - origin) < 0:
+            v = -v
+
+        minSize = 20
+        d = pos - origin
+        width = max(QPointF.dotProduct(d, u), minSize)
+        height = max(QPointF.dotProduct(d, v), minSize)
+
+        new_corners = list(corners)
+        new_corners[(point_idx + 3) % 4] = origin + u * width
+        new_corners[(point_idx + 1) % 4] = origin + v * height
+        new_corners[point_idx] = origin + u * width + v * height
+        self.parts[0] = new_corners
+
+    # override
+    def paint(self, painter, option, widget=None) -> None:
+        if self.isSelected():
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(18, 175, 252, 170)))
+            painter.drawPath(self.path())
+        else:
+            painter.setPen(QPen(Qt.black, 2))
+            painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
+            painter.drawPath(self.path())
+
+            painter.setPen(QPen(Qt.green, 5))
+            for point in self.parts[0]:
+                painter.drawPoint(point)

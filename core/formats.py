@@ -22,6 +22,15 @@ FORMAT_GROUPS = {
     "Rotated box": [AutoLabelFormat.YOLOOBB],
 }
 
+# the shape each format keeps, also used to show annotations while labelling
+FORMAT_SHAPES = {
+    AutoLabelFormat.YOLO: "box",
+    AutoLabelFormat.PascalVOC: "box",
+    AutoLabelFormat.YOLOSeg: "polygon",
+    AutoLabelFormat.COCO: "polygon",
+    AutoLabelFormat.YOLOOBB: "rotated",
+}
+
 FORMAT_FOLDERS = {
     AutoLabelFormat.YOLO: "yolo",
     AutoLabelFormat.PascalVOC: "voc",

@@ -44,6 +44,17 @@ class Annotation:
         x1, y1, x2, y2 = self.box()
         return all(x in (x1, x2) and y in (y1, y2) for x, y in self.parts[0])
 
+    def as_shape(self, shape: str) -> "Annotation":
+        """Return the shape a save format keeps: "box", "rotated" (rotated box) or "polygon" (unchanged)."""
+        if shape == "box":
+            return Annotation.from_box(*self.box(), self.classes)
+        if shape == "rotated":
+            return Annotation([self.rotated_box()], self.classes)
+        return self
+
+    def translated(self, dx: float, dy: float) -> "Annotation":
+        return Annotation([[(x + dx, y + dy) for x, y in part] for part in self.parts], self.classes)
+
     def area(self) -> float:
         return float(sum(cv2.contourArea(np.array(part, dtype=np.float32)) for part in self.parts))
 

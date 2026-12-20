@@ -7,7 +7,7 @@ from PyQt5.QtGui import QKeyEvent, QPixmap, QImage, QIcon
 from PyQt5.QtCore import Qt, QPoint, QSettings
 import cv2
 
-from core.formats import AutoLabelFormat, FORMAT_GROUPS, label_path, save_annotations, load_annotations
+from core.formats import AutoLabelFormat, FORMAT_GROUPS, FORMAT_SHAPES, label_path, save_annotations, load_annotations
 from core.history import History, same_state
 from ui.graphicsItems import AlPromptPoint
 import ui.autoLabel_ui as ui
@@ -35,6 +35,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
 
         self.scene = self.graphicsView.setup(self.classList, self.classes)
         self.scene.modified.connect(self.on_edited)
+        self.scene.set_shape_kind(FORMAT_SHAPES[self.save_format])
 
         self.openFileBtn.clicked.connect(self.open_file)
         self.openDirBtn.clicked.connect(self.open_dir)
@@ -288,6 +289,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.save_format = format
         self.changeFormatBtn.setText(format.value)
         self.settings.setValue("format", format.value)
+        self.scene.set_shape_kind(FORMAT_SHAPES[format])     # show annotations as this format saves them
         self.update_file_icons()
 
 

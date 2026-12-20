@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import QGraphicsSceneMouseEvent
 
 from core.shapes import Annotation
 from ui.classSelectionDialog import CategoryDialog
-from ui.graphicsItems import AlRectItem, AlPromptPoint, AlPolygonItem
+from ui.graphicsItems import AlRectItem, AlPromptPoint, AlPolygonItem, AlRotatedRectItem
 
 
 class AlGraphicsScene(QtWidgets.QGraphicsScene):
@@ -18,6 +18,7 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
         super().__init__(parent=parent)
         self.class_list = class_list
         self.classes = classes or []
+        self.shape_kind = "polygon"     # how annotations are shown: "box", "rotated" or "polygon"
 
         # drawing
         self.mouse_start_pos = None
@@ -90,7 +91,7 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
 
     def left_click_event(self, event: QGraphicsSceneMouseEvent) -> None:
         if self.dragging:
-            if not isinstance(self.selected_item, AlPolygonItem):     # polygons stay selected to edit vertices
+            if not getattr(self.selected_item, "keep_selected", False):     # polygons stay selected to edit vertices
                 self.selected_item.setSelected(False)
             self.selected_item = None
             self.dragging = False
@@ -136,34 +137,62 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
     def get_annotations(self) -> List[Annotation]:
         """Collect every labelled annotation, in the order of the class list.
 
-        Positions are mapped through the item to the scene, so moved items are included. A box
-        uses rect() rather than boundingRect(), so the pen width is not, and is normalized and
-        clipped to the pixmap. Everything is then scaled from the shown pixmap to original pixels.
+        An item whose shape was not edited returns the annotation it shows (e.g. the full SAM
+        polygon behind a box), moved by the item's offset, so switching formats loses nothing.
+        An edited item returns its current shape instead. Positions are mapped through the item
+        to the scene; a box uses rect() rather than boundingRect(), so the pen width is not
+        included, and is normalized and clipped to the pixmap.
 
         Returns:
             Annotations in original image pixels.
         """
+        scale_x, scale_y = self.get_scale()
+
         annotations = []
         for row in range(self.class_list.count()):
             item = self.class_list.item(row).data(Qt.UserRole)
-            if isinstance(item, AlRectItem):
+            if not isinstance(item, (AlRectItem, AlPolygonItem)):
+                continue
+
+            if item.source is not None and not item.shape_edited:
+                annotation = item.source.translated(item.pos().x() / scale_x, item.pos().y() / scale_y)
+                annotation.classes = item.classes
+            elif isinstance(item, AlRectItem):
                 rect = item.mapRectToScene(item.rect()).normalized().intersected(self.pixmap_scene_rect)
                 x1, y1 = self.to_original(rect.topLeft())
                 x2, y2 = self.to_original(rect.bottomRight())
-                annotations.append(Annotation.from_box(x1, y1, x2, y2, item.classes))
-            elif isinstance(item, AlPolygonItem):
+                annotation = Annotation.from_box(x1, y1, x2, y2, item.classes)
+            else:
                 parts = [[self.to_original(item.mapToScene(point)) for point in part] for part in item.parts]
-                annotations.append(Annotation(parts, item.classes))
+                annotation = Annotation(parts, item.classes)
+            annotations.append(annotation)
         return annotations
 
+    def set_shape_kind(self, shape_kind: str) -> None:
+        """Show every annotation as the shape of the chosen format ("box", "rotated" or "polygon")."""
+        if self.pixmap_item is None:     # no image yet
+            self.shape_kind = shape_kind
+        elif shape_kind != self.shape_kind:
+            annotations = self.get_annotations()
+            self.shape_kind = shape_kind
+            self.set_annotations(annotations)
+
     def create_item(self, annotation: Annotation) -> QGraphicsItem:
-        """Create the graphics item of an annotation: a box item for an axis-aligned rectangle, else a polygon item."""
-        if annotation.is_box():
-            x1, y1, x2, y2 = annotation.box()
+        """Create the graphics item showing an annotation as the current shape kind.
+
+        Boxes (and hand-drawn rectangles in polygon mode) become box items, rotated boxes become
+        rotated box items, anything else a polygon item. The item keeps the annotation as `source`.
+        """
+        shown = annotation.as_shape(self.shape_kind)
+        if shown.is_box():
+            x1, y1, x2, y2 = shown.box()
             item = AlRectItem(QRectF(self.to_scene(x1, y1), self.to_scene(x2, y2)))
+        elif self.shape_kind == "rotated":
+            item = AlRotatedRectItem([self.to_scene(x, y) for x, y in shown.parts[0]])
         else:
-            item = AlPolygonItem([[self.to_scene(x, y) for x, y in part] for part in annotation.parts])
+            item = AlPolygonItem([[self.to_scene(x, y) for x, y in part] for part in shown.parts])
         item.setParentItem(self.pixmap_item)
+        item.source = annotation
         return item
 
     def add_annotations(self, annotations: List[Annotation]) -> None:

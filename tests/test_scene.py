@@ -5,7 +5,7 @@ from PyQt5.QtGui import QPixmap
 from PyQt5.QtCore import QRectF, QSize, QPointF, Qt
 
 from core.shapes import Annotation
-from ui.graphicsItems import AlRectItem, AlPolygonItem
+from ui.graphicsItems import AlRectItem, AlPolygonItem, AlRotatedRectItem
 from ui.graphicsScenes import AlGraphicsScene
 
 SCALED_W, SCALED_H = 400, 300       # pixmap shown in the view
@@ -98,3 +98,71 @@ def test_set_annotations_replaces_shapes_but_keeps_prompt_points(scene):
     assert [a.parts for a in scene.get_annotations()] == [polygon.parts]
     points, labels = scene.take_prompt_points()
     assert labels == [1]
+
+
+TRIANGLE = Annotation([[(100, 100), (500, 140), (300, 500)]], "dog")
+
+
+def item_at(scene, row=0):
+    return scene.class_list.item(row).data(Qt.UserRole)
+
+
+def test_each_format_shows_its_own_shape_and_keeps_the_polygon(scene):
+    scene.add_annotations([TRIANGLE])
+    for kind, item_type in [("box", AlRectItem), ("rotated", AlRotatedRectItem), ("polygon", AlPolygonItem), ("box", AlRectItem)]:
+        scene.set_shape_kind(kind)
+        assert type(item_at(scene)) is item_type
+        assert scene.get_annotations()[0].parts == TRIANGLE.parts      # the SAM polygon is not lost
+
+
+def test_moving_a_box_moves_the_polygon_behind_it(scene):
+    scene.shape_kind = "box"
+    scene.add_annotations([TRIANGLE])
+    item_at(scene).setPos(10, 20)       # = 20, 40 original pixels
+    assert scene.get_annotations()[0].parts == [[(120, 140), (520, 180), (320, 540)]]
+
+
+def test_resizing_a_box_replaces_the_polygon(scene):
+    scene.shape_kind = "box"
+    scene.add_annotations([TRIANGLE])
+    item = item_at(scene)
+    item.setRect(QRectF(50, 50, 100, 100))      # what a corner drag does
+    item.shape_edited = True
+    ann = scene.get_annotations()[0]
+    assert ann.is_box() and coords(ann) == (100, 100, 300, 300)
+
+    scene.set_shape_kind("polygon")             # the edited box stays a box
+    assert type(item_at(scene)) is AlRectItem
+
+
+def test_rotated_box_corner_drag_keeps_a_rectangle(scene):
+    diamond = Annotation([[(400, 100), (600, 300), (400, 500), (200, 300)]], "dog")
+    scene.shape_kind = "rotated"
+    scene.add_annotations([diamond])
+    item = item_at(scene)
+    corners = list(item.parts[0])
+    opposite = corners[2]
+
+    item.move_vertex(0, 0, corners[0] + QPointF(0, -30))     # pull the top corner further up
+    new = item.parts[0]
+    assert new[2] == opposite                                   # the opposite corner stays put
+    for i in range(4):                                          # all angles stay 90 degrees
+        a, b = new[(i + 1) % 4] - new[i], new[(i + 3) % 4] - new[i]
+        assert abs(QPointF.dotProduct(a, b)) < 1e-6
+
+    item.move_vertex(0, 0, opposite)                            # dragged onto the opposite corner
+    edge = item.parts[0][1] - item.parts[0][2]
+    assert (edge.x() ** 2 + edge.y() ** 2) ** 0.5 >= 20 - 1e-6  # no flip, minimum size kept
+
+
+def test_rotated_box_repeated_drags_do_not_skew():
+    # corners already 0.03 degrees off (from the pixmap's slightly different x/y scale)
+    item = AlRotatedRectItem([QPointF(466.6, 329.0), QPointF(290.3, 267.6), QPointF(316.0, 193.8), QPointF(492.4, 255.1)])
+    start = item.parts[0][0]
+    for step in range(1, 21):
+        item.move_vertex(0, 0, start + QPointF(step, -step))
+
+    c = item.parts[0]
+    for i in range(4):
+        a, b = c[(i + 1) % 4] - c[i], c[(i + 3) % 4] - c[i]
+        assert abs(QPointF.dotProduct(a, b)) < 1e-6

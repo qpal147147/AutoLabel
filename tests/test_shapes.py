@@ -67,3 +67,15 @@ def test_merge_parts_covers_every_part():
     mask = np.zeros((20, 40), np.uint8)
     cv2.fillPoly(mask, [np.array(merged, np.int32)], 1)
     assert mask[5, 5] and mask[5, 25]       # inside both squares
+
+
+def test_as_shape():
+    tri = Annotation([[(0, 0), (100, 20), (40, 80)]], "dog")
+    assert tri.as_shape("polygon") is tri
+    assert tri.as_shape("box").is_box() and tri.as_shape("box").box() == (0, 0, 100, 80)
+    rotated = tri.as_shape("rotated")
+    assert len(rotated.parts) == 1 and len(rotated.parts[0]) == 4 and rotated.classes == "dog"
+
+
+def test_translated():
+    assert Annotation([[(1, 2), (3, 4), (5, 6)]], "dog").translated(10, 20).parts == [[(11, 22), (13, 24), (15, 26)]]

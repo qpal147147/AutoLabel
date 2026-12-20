@@ -16,9 +16,12 @@ Drag on the image to draw a box, then pick a class.
 ### Outline an object with SAM
 1. Left click on the object to add a green point (part of the object).
 2. Right click to add a red point (not part of the object).
-3. Press `Space` to get the outline (polygon).
+3. Press `Space`. The result is shown as the shape of the chosen format: box, rotated box, or polygon.
 
-Click a polygon to show its points. Drag a point to fix the outline.
+- Box and rotated box: drag a corner to resize.
+- Polygon: click it to show its points, then drag a point to fix the outline.
+
+Changing the format keeps the SAM outline, so you can label once and save in every format.
 
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_1.gif" alt="Automated annotations" width="600" height="402">
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_2.gif" alt="Automated annotations" width="600" height="402">
