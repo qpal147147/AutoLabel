@@ -259,9 +259,6 @@ class Ui_AutoLabel(object):
         self.menubar.setGeometry(QtCore.QRect(0, 0, 1122, 25))
         self.menubar.setObjectName("menubar")
         AutoLabel.setMenuBar(self.menubar)
-        self.statusbar = QtWidgets.QStatusBar(AutoLabel)
-        self.statusbar.setObjectName("statusbar")
-        AutoLabel.setStatusBar(self.statusbar)
 
         self.retranslateUi(AutoLabel)
         QtCore.QMetaObject.connectSlotsByName(AutoLabel)

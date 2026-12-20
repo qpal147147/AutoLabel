@@ -298,9 +298,8 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
 
         self.on_edited()        # make sure the latest state is recorded
         image_path = Path(self.fileList.currentItem().text())
-        save_path = save_annotations(self.save_format, image_path, self.scene.get_annotations(),
+        save_annotations(self.save_format, image_path, self.scene.get_annotations(),
                                      self.classes, self.pixmap.width(), self.pixmap.height())
 
-        self.statusbar.showMessage(f"Saved to {save_path.relative_to(image_path.parent).as_posix()}", 5000)
         self.saved_state = self.history.current()
         self.update_modified_state()

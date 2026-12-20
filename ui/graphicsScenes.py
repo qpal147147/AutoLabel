@@ -114,6 +114,12 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
         self.pixmap_scene_rect = pixmap_item.mapRectToScene(pixmap_item.boundingRect())
         self.ori_size = ori_size
 
+        # items of the previous pixmap are gone
+        self.temp_item = None
+        self.mouse_start_pos = None
+        self.selected_item = None
+        self.dragging = False
+
     def get_scale(self) -> Tuple[float, float]:
         return (self.pixmap_scene_rect.width() / self.ori_size.width(),
                 self.pixmap_scene_rect.height() / self.ori_size.height())
@@ -181,25 +187,28 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
         """Add a polygon predicted by SAM and ask the user for its class."""
         self.label_box(self.create_item(annotation))
 
-    def take_prompt_points(self) -> Tuple[List[List[float]], List[int]]:
-        """Collect the prompt points for SAM and remove them from the scene.
+    def get_prompt_points(self) -> Tuple[List[List[float]], List[int]]:
+        """Collect the prompt points for SAM.
 
         Returns:
             points: [[x, y], ...] in original image pixels.
             labels: 1 for a positive point, 0 for a negative point.
         """
-        points, labels, used = [], [], []
+        points, labels = [], []
         for row in range(self.class_list.count()):
-            list_item = self.class_list.item(row)
-            item = list_item.data(Qt.UserRole)
+            item = self.class_list.item(row).data(Qt.UserRole)
             if isinstance(item, AlPromptPoint):
                 points.append(list(self.to_original(item.scenePos())))
                 labels.append(1 if item.positive else 0)
-                used.append(list_item)
+        return points, labels
 
-        for list_item in used:
-            self.remove_list_item(list_item)
-
+    def take_prompt_points(self) -> Tuple[List[List[float]], List[int]]:
+        """Collect the prompt points for SAM and remove them from the scene."""
+        points, labels = self.get_prompt_points()
+        for row in reversed(range(self.class_list.count())):
+            list_item = self.class_list.item(row)
+            if isinstance(list_item.data(Qt.UserRole), AlPromptPoint):
+                self.remove_list_item(list_item)
         return points, labels
 
     def label_box(self, item: QGraphicsItem) -> None:
