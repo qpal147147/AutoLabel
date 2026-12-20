@@ -1,66 +1,114 @@
 import json
 
+import numpy as np
 import pytest
 
-from core.formats import read_yolo, write_yolo, read_voc, write_voc, read_coco, write_coco
-from core.shapes import Box
+from core.formats import (AutoLabelFormat, label_path, save_annotations, load_annotations,
+                          read_yolo, read_voc, read_coco, write_coco)
+from core.shapes import Annotation
 
 CLASSES = ["dog", "person", "cat"]
 W, H = 640, 480
 
-
-def boxes_equal(a, b, tol=0.5):
-    assert len(a) == len(b)
-    for p, q in zip(a, b):
-        assert p.classes == q.classes
-        for u, v in zip((p.x1, p.y1, p.x2, p.y2), (q.x1, q.y1, q.x2, q.y2)):
-            assert abs(u - v) <= tol
+BOX = Annotation.from_box(10, 20, 110, 220, "dog")
+TRIANGLE = Annotation([[(100, 100), (300, 120), (180, 400)]], "cat")
+TWO_PARTS = Annotation([[(10, 10), (60, 10), (60, 60), (10, 60)],
+                        [(200, 10), (260, 10), (260, 70)]], "person")
 
 
-BOXES = [Box(10, 20, 110, 220, "dog"), Box(300, 100, 640, 480, "cat")]
+def assert_points_close(a, b, tol=0.5):
+    assert np.allclose(np.array(a, dtype=float), np.array(b, dtype=float), atol=tol)
 
 
-def test_yolo_roundtrip(tmp_path):
-    path = tmp_path / "a.txt"
-    write_yolo(path, BOXES, CLASSES, W, H)
-    boxes_equal(read_yolo(path, CLASSES, W, H), BOXES)
+def save_and_load(tmp_path, format, annotations):
+    image = tmp_path / "img.jpg"
+    path = save_annotations(format, image, annotations, CLASSES, W, H)
+    return path, load_annotations(format, image, CLASSES, W, H)
 
 
-def test_yolo_output_follows_yolov5_rules(tmp_path):
-    path = tmp_path / "a.txt"
-    reversed_box = Box(110, 220, 10, 20, "dog")         # reverse drag
-    outside_box = Box(-5, -5, 700, 500, "person")       # beyond the image edges
-    write_yolo(path, [reversed_box, outside_box], CLASSES, W, H)
+def test_each_format_has_its_own_folder(tmp_path):
+    image = tmp_path / "img.jpg"
+    paths = {label_path(f, image).relative_to(tmp_path).as_posix() for f in AutoLabelFormat}
+    assert paths == {"yolo/img.txt", "voc/img.xml", "yolo_seg/img.txt", "coco/annotations.json", "yolo_obb/img.txt"}
+
+
+@pytest.mark.parametrize("format", list(AutoLabelFormat))
+def test_box_roundtrip_in_every_format(tmp_path, format):
+    _, loaded = save_and_load(tmp_path, format, [BOX])
+    assert len(loaded) == 1 and loaded[0].classes == "dog"
+    assert_points_close(loaded[0].box(), BOX.box())
+    assert loaded[0].is_box()
+
+
+@pytest.mark.parametrize("format", [AutoLabelFormat.YOLO, AutoLabelFormat.PascalVOC])
+def test_box_formats_save_polygons_as_boxes(tmp_path, format):
+    _, loaded = save_and_load(tmp_path, format, [TRIANGLE])
+    assert loaded[0].is_box()
+    assert_points_close(loaded[0].box(), (100, 100, 300, 400))
+
+
+@pytest.mark.parametrize("format", [AutoLabelFormat.YOLOSeg, AutoLabelFormat.COCO])
+def test_polygon_formats_keep_the_outline(tmp_path, format):
+    _, loaded = save_and_load(tmp_path, format, [TRIANGLE])
+    assert_points_close(loaded[0].parts[0], TRIANGLE.parts[0])
+
+
+def test_coco_keeps_every_part(tmp_path):
+    _, loaded = save_and_load(tmp_path, AutoLabelFormat.COCO, [TWO_PARTS])
+    assert len(loaded[0].parts) == 2
+    assert_points_close(loaded[0].parts[1], TWO_PARTS.parts[1])
+
+
+def test_yolo_seg_merges_parts_into_one_outline(tmp_path):
+    _, loaded = save_and_load(tmp_path, AutoLabelFormat.YOLOSeg, [TWO_PARTS])
+    assert len(loaded[0].parts) == 1
+    assert_points_close(loaded[0].box(), TWO_PARTS.box())
+    # every original point is still on the merged outline
+    merged = {(round(x), round(y)) for x, y in loaded[0].parts[0]}
+    assert all((x, y) in merged for part in TWO_PARTS.parts for x, y in part)
+
+
+def test_yolo_obb_writes_the_rotated_box(tmp_path):
+    diamond = Annotation([[(200, 100), (300, 200), (200, 300), (100, 200)]], "dog")
+    path, loaded = save_and_load(tmp_path, AutoLabelFormat.YOLOOBB, [diamond])
+
+    values = path.read_text().split()
+    assert len(values) == 9     # class + 4 corners
+    corners = sorted((round(x), round(y)) for x, y in loaded[0].parts[0])
+    assert corners == sorted([(200, 100), (300, 200), (200, 300), (100, 200)])
+
+
+@pytest.mark.parametrize("format", [AutoLabelFormat.YOLO, AutoLabelFormat.YOLOSeg, AutoLabelFormat.YOLOOBB])
+def test_yolo_output_is_normalized_and_writes_classes(tmp_path, format):
+    outside = Annotation([[(-50, -50), (700, -10), (700, 500), (-20, 520)]], "person")
+    path, _ = save_and_load(tmp_path, format, [outside, TRIANGLE])
 
     for line in path.read_text().splitlines():
-        values = line.split()
-        assert len(values) == 5
-        assert all(0 <= float(v) <= 1 for v in values[1:])
-        assert float(values[3]) > 0 and float(values[4]) > 0
+        assert all(0 <= float(v) <= 1 for v in line.split()[1:])
+    assert (path.parent / "classes.txt").read_text().split() == CLASSES
 
 
-def test_yolo_skips_unknown_classes(tmp_path):
+def test_unknown_classes_are_skipped(tmp_path):
+    path, loaded = save_and_load(tmp_path, AutoLabelFormat.YOLO, [Annotation.from_box(0, 0, 10, 10, "unknown")])
+    assert path.read_text() == "" and loaded == []
+
+
+def test_missing_label_file_loads_nothing(tmp_path):
+    assert load_annotations(AutoLabelFormat.COCO, tmp_path / "img.jpg", CLASSES, W, H) == []
+
+
+def test_yolo_reader_tells_box_and_polygon_apart_and_repairs_bad_values(tmp_path):
     path = tmp_path / "a.txt"
-    write_yolo(path, [Box(0, 0, 10, 10, "unknown")], CLASSES, W, H)
-    assert path.read_text() == ""
-
-
-def test_yolo_repairs_old_bad_files(tmp_path):
-    path = tmp_path / "a.txt"
-    # old versions wrote negative sizes for reverse drags and values slightly over 1 at edges
-    path.write_text("0 0.25 0.5 -0.1 -0.2\n2 0.9 0.9 0.2 1.002\n9 0.5 0.5 0.1 0.1\n")
+    path.write_text("0 0.25 0.5 -0.1 -0.2\n"           # box with negative size (old bug)
+                    "2 0.1 0.1 0.5 0.1 0.3 1.2\n"      # polygon, one value over 1
+                    "1 0.5 0.5 0.1\n"                  # broken line
+                    "9 0.5 0.5 0.1 0.1\n")             # unknown class index
     boxes = read_yolo(path, CLASSES, W, H)
 
-    assert len(boxes) == 2      # unknown class index 9 is skipped
-    for box in boxes:
-        assert 0 <= box.x1 <= box.x2 <= W and 0 <= box.y1 <= box.y2 <= H
-    boxes_equal(boxes[:1], [Box(128, 192, 192, 288, "dog")])
-
-
-def test_voc_roundtrip(tmp_path):
-    path = tmp_path / "a.xml"
-    write_voc(path, tmp_path / "a.jpg", BOXES, CLASSES, W, H)
-    boxes_equal(read_voc(path, W, H), BOXES)
+    assert [a.classes for a in boxes] == ["dog", "cat"]
+    assert boxes[0].is_box()
+    assert_points_close(boxes[0].box(), (128, 192, 192, 288))
+    assert_points_close(boxes[1].parts[0], [(64, 48), (320, 48), (192, 480)])
 
 
 def test_voc_repairs_swapped_and_outside_coordinates(tmp_path):
@@ -68,26 +116,30 @@ def test_voc_repairs_swapped_and_outside_coordinates(tmp_path):
     path.write_text("""<annotation><object><name>dog</name>
         <bndbox><xmin>200</xmin><ymin>300</ymin><xmax>-10</xmax><ymax>900</ymax></bndbox>
         </object></annotation>""")
-    boxes_equal(read_voc(path, W, H), [Box(0, 300, 200, 480, "dog")])
+    assert_points_close(read_voc(path, W, H)[0].box(), (0, 300, 200, 480))
 
 
-def test_coco_roundtrip(tmp_path):
+def test_coco_falls_back_to_bbox_without_polygon(tmp_path):
     path = tmp_path / "annotations.json"
-    write_coco(path, "a.jpg", BOXES, CLASSES, W, H)
-    boxes_equal(read_coco(path, "a.jpg", CLASSES, W, H), BOXES)
-    assert read_coco(path, "missing.jpg", CLASSES, W, H) == []
+    path.write_text(json.dumps({
+        "images": [{"id": 0, "file_name": "a.jpg", "width": W, "height": H}],
+        "annotations": [{"image_id": 0, "category_id": 0, "bbox": [10, 20, 100, 50], "segmentation": []}],
+    }))
+    loaded = read_coco(path, "a.jpg", CLASSES, W, H)
+    assert loaded[0].is_box()
+    assert_points_close(loaded[0].box(), (10, 20, 110, 70))
 
 
 def test_coco_merges_images_across_saves(tmp_path):
     path = tmp_path / "annotations.json"
-    write_coco(path, "a.jpg", BOXES, CLASSES, W, H)
-    write_coco(path, "b.jpg", [Box(1, 2, 3, 4, "person")], CLASSES, W, H)
-    write_coco(path, "a.jpg", [Box(5, 5, 50, 50, "cat")], CLASSES, W, H)   # re-save a.jpg
+    write_coco(path, "a.jpg", [BOX, TRIANGLE], CLASSES, W, H)
+    write_coco(path, "b.jpg", [Annotation.from_box(1, 2, 3, 4, "person")], CLASSES, W, H)
+    write_coco(path, "a.jpg", [Annotation.from_box(5, 5, 50, 50, "cat")], CLASSES, W, H)   # re-save a.jpg
 
     data = json.loads(path.read_text())
     assert [img["file_name"] for img in data["images"]] == ["a.jpg", "b.jpg"]
     assert [img["id"] for img in data["images"]] == [0, 1]
     assert [annot["id"] for annot in data["annotations"]] == list(range(len(data["annotations"])))
 
-    boxes_equal(read_coco(path, "a.jpg", CLASSES, W, H), [Box(5, 5, 50, 50, "cat")])
-    boxes_equal(read_coco(path, "b.jpg", CLASSES, W, H), [Box(1, 2, 3, 4, "person")])
+    assert_points_close(read_coco(path, "a.jpg", CLASSES, W, H)[0].box(), (5, 5, 50, 50))
+    assert_points_close(read_coco(path, "b.jpg", CLASSES, W, H)[0].box(), (1, 2, 3, 4))

@@ -1,11 +1,11 @@
-"""Regression tests for the saved box position (the old YOLO bug), using an offscreen Qt scene."""
+"""Tests for converting scene items to annotations (incl. the old YOLO position bug), using an offscreen Qt scene."""
 import pytest
 from PyQt5.QtWidgets import QApplication, QGraphicsPixmapItem, QListWidget
 from PyQt5.QtGui import QPixmap
-from PyQt5.QtCore import QRectF, QSize, QPointF
+from PyQt5.QtCore import QRectF, QSize, QPointF, Qt
 
-from core.shapes import Box
-from ui.graphicsItems import AlRectItem
+from core.shapes import Annotation
+from ui.graphicsItems import AlRectItem, AlPolygonItem
 from ui.graphicsScenes import AlGraphicsScene
 
 SCALED_W, SCALED_H = 400, 300       # pixmap shown in the view
@@ -33,34 +33,48 @@ def add(scene, rect, pos=None):
     scene.show_boxClass("dog", item)
 
 
-def coords(box):
-    return (round(box.x1), round(box.y1), round(box.x2), round(box.y2))
+def coords(annotation):
+    return tuple(round(v) for v in annotation.box())
 
 
 def test_normal_box(scene):
     add(scene, QRectF(50, 50, 100, 80))
-    assert coords(scene.get_boxes()[0]) == (100, 100, 300, 260)
+    assert coords(scene.get_annotations()[0]) == (100, 100, 300, 260)
 
 
 def test_reverse_dragged_box(scene):
     add(scene, QRectF(150, 130, -100, -80))
-    assert coords(scene.get_boxes()[0]) == (100, 100, 300, 260)
+    assert coords(scene.get_annotations()[0]) == (100, 100, 300, 260)
 
 
 def test_moved_box(scene):
     add(scene, QRectF(50, 50, 100, 80), pos=(30, 20))
-    assert coords(scene.get_boxes()[0]) == (160, 140, 360, 300)
+    assert coords(scene.get_annotations()[0]) == (160, 140, 360, 300)
 
 
 def test_edge_box_is_clipped_to_image(scene):
     add(scene, QRectF(300, 200, 150, 150))
-    assert coords(scene.get_boxes()[0]) == (600, 400, 800, 600)
+    assert coords(scene.get_annotations()[0]) == (600, 400, 800, 600)
 
 
-def test_add_boxes_roundtrip(scene):
-    boxes = [Box(100, 100, 300, 260, "dog")]
-    scene.add_boxes(boxes)
-    assert [coords(b) for b in scene.get_boxes()] == [(100, 100, 300, 260)]
+def test_add_annotations_roundtrip(scene):
+    box = Annotation.from_box(100, 100, 300, 260, "dog")
+    polygon = Annotation([[(100, 100), (500, 140), (300, 500)], [(600, 20), (700, 20), (650, 90)]], "dog")
+    scene.add_annotations([box, polygon])
+
+    items = [scene.class_list.item(row).data(Qt.UserRole) for row in range(scene.class_list.count())]
+    assert isinstance(items[0], AlRectItem) and isinstance(items[1], AlPolygonItem)
+
+    box_out, polygon_out = scene.get_annotations()
+    assert box_out.is_box() and coords(box_out) == (100, 100, 300, 260)
+    assert polygon_out.parts == polygon.parts
+
+
+def test_moved_polygon(scene):
+    scene.add_annotations([Annotation([[(100, 100), (300, 100), (200, 300)]], "dog")])
+    item = scene.class_list.item(0).data(Qt.UserRole)
+    item.setPos(10, 20)     # scene pixels = 20, 40 original pixels
+    assert scene.get_annotations()[0].parts == [[(120, 140), (320, 140), (220, 340)]]
 
 
 def test_take_prompt_points(scene):

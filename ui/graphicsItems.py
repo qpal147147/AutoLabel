@@ -1,14 +1,50 @@
-from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsItem, QGraphicsPolygonItem
+from typing import List, Optional, Tuple
+
+from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsItem, QGraphicsPolygonItem, QGraphicsPathItem
 from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QKeyEvent, QPolygonF, QPainterPath
-from PyQt5.QtCore import Qt, QRectF, QLineF, QPoint
+from PyQt5.QtCore import Qt, QRectF, QLineF, QPoint, QPointF
 from PyQt5.QtWidgets import QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
 
-ARROW_KEYS = (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down)
+ARROW_OFFSETS = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
 
 
 def notify_modified(item: QGraphicsItem) -> None:
     if item.scene() is not None:
         item.scene().modified.emit()
+
+
+def nudge(item: QGraphicsItem, event: QKeyEvent) -> None:
+    """Move a selected item by 1 pixel with the arrow keys."""
+    if item.isSelected() and event.key() in ARROW_OFFSETS:
+        dx, dy = ARROW_OFFSETS[event.key()]
+        item.setPos(item.x() + dx, item.y() + dy)
+        notify_modified(item)
+
+
+def limit_to_parent(item: QGraphicsItem, initial_pos: QPointF, value: QPointF) -> QPointF:
+    """Return the new position, shifted back so the item stays inside its parent pixmap."""
+    delta = value - initial_pos
+    new_rect = item.mapRectToScene(item.boundingRect().translated(delta))
+    parent_rect = item.mapRectToScene(item.parentItem().boundingRect())
+
+    if parent_rect.contains(new_rect):
+        return value
+
+    dx_left = new_rect.left() - parent_rect.left()
+    dx_right = new_rect.right() - parent_rect.right()
+    dy_top = new_rect.top() - parent_rect.top()
+    dy_bottom = new_rect.bottom() - parent_rect.bottom()
+
+    if dx_left < 0:
+        delta.setX(delta.x() - dx_left)
+    elif dx_right > 0:
+        delta.setX(delta.x() - dx_right)
+    if dy_top < 0:
+        delta.setY(delta.y() - dy_top)
+    elif dy_bottom > 0:
+        delta.setY(delta.y() - dy_bottom)
+
+    return initial_pos + delta
 
 
 class AlRectItem(QGraphicsRectItem):
@@ -47,23 +83,7 @@ class AlRectItem(QGraphicsRectItem):
     
     # override
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if self.isSelected():
-            step = 1  # stride length
-            x, y = self.x(), self.y()
-
-            if event.key() == Qt.Key_Left:
-                x -= step
-            elif event.key() == Qt.Key_Right:
-                x += step
-            elif event.key() == Qt.Key_Up:
-                y -= step
-            elif event.key() == Qt.Key_Down:
-                y += step
-
-            self.setPos(x, y)
-            if event.key() in ARROW_KEYS:
-                notify_modified(self)
-
+        nudge(self, event)
         return super().keyPressEvent(event)
 
     # override
@@ -102,27 +122,8 @@ class AlRectItem(QGraphicsRectItem):
     # override
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.parentItem():
-            delta = value - self.initial_pos
-            new_rect = self.mapRectToScene(self.boundingRect().translated(delta))
-            parent_rect = self.mapRectToScene(self.parentItem().boundingRect())
+            return limit_to_parent(self, self.initial_pos, value)
 
-            if not parent_rect.contains(new_rect):  # out of bounds
-                dx_left = new_rect.left() - parent_rect.left()
-                dx_right = new_rect.right() - parent_rect.right()
-                dy_top = new_rect.top() - parent_rect.top()
-                dy_bottom = new_rect.bottom() - parent_rect.bottom()
-
-                if dx_left < 0:
-                    delta.setX(delta.x() - dx_left)
-                elif dx_right > 0:
-                    delta.setX(delta.x() - dx_right)
-                if dy_top < 0:
-                    delta.setY(delta.y() - dy_top)
-                elif dy_bottom > 0:
-                    delta.setY(delta.y() - dy_bottom)
-
-                return self.initial_pos + delta
-            
         return super().itemChange(change, value)
     
     # override
@@ -252,49 +253,14 @@ class AlPromptPoint(QGraphicsPolygonItem):
     
     # override
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if self.isSelected():
-            step = 1  # stride length
-            x, y = self.x(), self.y()
-
-            if event.key() == Qt.Key_Left:
-                x -= step
-            elif event.key() == Qt.Key_Right:
-                x += step
-            elif event.key() == Qt.Key_Up:
-                y -= step
-            elif event.key() == Qt.Key_Down:
-                y += step
-
-            self.setPos(x, y)
-            if event.key() in ARROW_KEYS:
-                notify_modified(self)
-
+        nudge(self, event)
         return super().keyPressEvent(event)
 
     # override
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.parentItem():
-            delta = value - self.initial_pos
-            new_rect = self.mapRectToScene(self.boundingRect().translated(delta))
-            parent_rect = self.mapRectToScene(self.parentItem().boundingRect())
+            return limit_to_parent(self, self.initial_pos, value)
 
-            if not parent_rect.contains(new_rect):
-                dx_left = new_rect.left() - parent_rect.left()
-                dx_right = new_rect.right() - parent_rect.right()
-                dy_top = new_rect.top() - parent_rect.top()
-                dy_bottom = new_rect.bottom() - parent_rect.bottom()
-
-                if dx_left < 0:
-                    delta.setX(delta.x() - dx_left)
-                elif dx_right > 0:
-                    delta.setX(delta.x() - dx_right)
-                if dy_top < 0:
-                    delta.setY(delta.y() - dy_top)
-                elif dy_bottom > 0:
-                    delta.setY(delta.y() - dy_bottom)
-
-                return self.initial_pos + delta
-            
         return super().itemChange(change, value)
 
     # override
@@ -308,3 +274,129 @@ class AlPromptPoint(QGraphicsPolygonItem):
     # override
     def boundingRect(self):
         return QRectF(-5, -5, 10, 10)
+
+
+class AlPolygonItem(QGraphicsPathItem):
+    """A polygon annotation, usually predicted by SAM. It may have several parts.
+
+    Click it to select it and show its vertices; drag a vertex to fix the outline, or drag
+    inside to move the whole polygon.
+    """
+
+    def __init__(self, parts: List[List[QPointF]], parent=None) -> None:
+        super().__init__(parent)
+        self.setFlags(QGraphicsItem.ItemIsMovable |
+                      QGraphicsItem.ItemIsSelectable |
+                      QGraphicsItem.ItemSendsGeometryChanges |
+                      QGraphicsItem.ItemIsFocusable)
+        self.setAcceptHoverEvents(True)
+
+        self.classes = None
+        self.parts = [list(part) for part in parts]     # in item coordinates
+        self.initial_pos = self.pos()
+        self.vertex_grabbed = None      # (part index, point index) while dragging a vertex
+        self.update_path()
+
+    def update_path(self) -> None:
+        path = QPainterPath()
+        path.setFillRule(Qt.WindingFill)
+        for part in self.parts:
+            path.addPolygon(QPolygonF(part))
+            path.closeSubpath()
+        self.setPath(path)
+
+    def vertex_at(self, pos: QPointF, radius: float = 6) -> Optional[Tuple[int, int]]:
+        for part_idx, part in enumerate(self.parts):
+            for point_idx, point in enumerate(part):
+                if QLineF(pos, point).length() <= radius:
+                    return part_idx, point_idx
+        return None
+
+    # override
+    def boundingRect(self) -> QRectF:
+        return super().boundingRect().adjusted(-4, -4, 4, 4)     # room for the vertex handles
+
+    # override
+    # mouse selectable range: the polygon, plus the vertex handles when selected
+    def shape(self) -> QPainterPath:
+        path = QPainterPath(self.path())
+        if self.isSelected():
+            for part in self.parts:
+                for point in part:
+                    path.addRect(QRectF(point.x() - 6, point.y() - 6, 12, 12))
+        return path
+
+    # override
+    def paint(self, painter, option, widget=None) -> None:
+        if self.isSelected():
+            painter.setPen(QPen(QColor(18, 175, 252), 2))
+            painter.setBrush(QBrush(QColor(18, 175, 252, 90)))
+            painter.drawPath(self.path())
+
+            painter.setPen(QPen(Qt.black, 1))
+            painter.setBrush(Qt.white)
+            for part in self.parts:
+                for point in part:
+                    painter.drawRect(QRectF(point.x() - 3, point.y() - 3, 6, 6))
+        else:
+            painter.setPen(QPen(Qt.black, 2))
+            painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
+            painter.drawPath(self.path())
+
+    # override
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        nudge(self, event)
+        return super().keyPressEvent(event)
+
+    # override
+    def hoverMoveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
+        near_vertex = self.isSelected() and self.vertex_at(event.pos()) is not None
+        self.setCursor(Qt.PointingHandCursor if near_vertex else Qt.OpenHandCursor)
+        return super().hoverMoveEvent(event)
+
+    # override
+    def hoverLeaveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
+        self.unsetCursor()
+        return super().hoverLeaveEvent(event)
+
+    # override
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionChange and self.parentItem():
+            return limit_to_parent(self, self.initial_pos, value)
+
+        return super().itemChange(change, value)
+
+    # override
+    def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        if event.button() == Qt.LeftButton:
+            self.setCursor(Qt.ClosedHandCursor)
+            self.vertex_grabbed = self.vertex_at(event.pos()) if self.isSelected() else None
+            if self.vertex_grabbed is not None:
+                self.setFlag(QGraphicsItem.ItemIsMovable, False)
+
+        return super().mousePressEvent(event)
+
+    # override
+    def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        """Move the polygon, or drag the grabbed vertex, kept inside the parent pixmap."""
+        notify_modified(self)
+        if self.vertex_grabbed is not None:
+            parent_rect = self.mapRectFromParent(self.parentItem().boundingRect())
+            pos = event.pos()
+            pos = QPointF(min(max(pos.x(), parent_rect.left()), parent_rect.right()),
+                          min(max(pos.y(), parent_rect.top()), parent_rect.bottom()))
+
+            part_idx, point_idx = self.vertex_grabbed
+            self.prepareGeometryChange()
+            self.parts[part_idx][point_idx] = pos
+            self.update_path()
+
+        return super().mouseMoveEvent(event)
+
+    # override
+    def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        self.vertex_grabbed = None
+        self.setCursor(Qt.OpenHandCursor)
+        self.setFlag(QGraphicsItem.ItemIsMovable, True)
+
+        return super().mouseReleaseEvent(event)

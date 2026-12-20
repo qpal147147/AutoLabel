@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-from core.shapes import Box, mask_to_box
+from core.shapes import Annotation, mask_to_polygon
 
 
 class SA():
@@ -26,8 +26,8 @@ class SA():
             self.predictor.set_image(image)
         self.image_path = img_path
 
-    def predict_box(self, img_path: str, input_point_list: List[List[float]], input_label_list: List[int]) -> Optional[Box]:
-        """Predict the box of one object from prompt points.
+    def predict(self, img_path: str, input_point_list: List[List[float]], input_label_list: List[int]) -> Optional[Annotation]:
+        """Predict the outline of one object from prompt points.
 
         With a single point SAM cannot tell the part from the whole (shirt or person), so it
         returns several masks and the one with the best score is used.
@@ -38,7 +38,7 @@ class SA():
             input_label_list: 1 for a positive point, 0 for a negative point.
 
         Returns:
-            The object's box in original image pixels, or None if nothing was segmented.
+            The object's polygon in original image pixels, or None if nothing was segmented.
         """
         self.set_image(img_path)
 
@@ -48,4 +48,4 @@ class SA():
                 point_labels=np.array(input_label_list),
                 multimask_output=len(input_point_list) == 1,
             )
-        return mask_to_box(masks[np.argmax(scores)])
+        return mask_to_polygon(masks[np.argmax(scores)])

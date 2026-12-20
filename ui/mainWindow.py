@@ -1,14 +1,13 @@
 from typing import List
 from pathlib import Path
-import itertools
 
 from PyQt5 import QtWidgets
-from PyQt5.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QAction, QMessageBox, QListWidgetItem
+from PyQt5.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QAction, QActionGroup, QMessageBox, QListWidgetItem, QToolButton
 from PyQt5.QtGui import QKeyEvent, QPixmap, QImage
-from PyQt5.QtCore import Qt, QPoint
+from PyQt5.QtCore import Qt, QPoint, QSettings
 import cv2
 
-from core.formats import AutoLabelFormat, read_yolo, read_voc, read_coco, write_yolo, write_voc, write_coco
+from core.formats import AutoLabelFormat, FORMAT_GROUPS, save_annotations, load_annotations
 from ui.graphicsItems import AlPromptPoint
 import ui.autoLabel_ui as ui
 
@@ -24,7 +23,10 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.pixmap = None
         self.current_image_index = 0
         self.is_modified = False
-        btn_cycle_texts = itertools.cycle([member.name for member in AutoLabelFormat])
+        self.settings = QSettings("AutoLabel", "AutoLabel")
+        saved_format = self.settings.value("format", AutoLabelFormat.YOLO.value)
+        self.save_format = next((f for f in AutoLabelFormat if f.value == saved_format), AutoLabelFormat.YOLO)
+        self.setup_format_menu()
 
         self.scene = self.graphicsView.setup(self.classList, self.classes)
         self.scene.modified.connect(self.set_modified)
@@ -34,8 +36,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.nextImageBtn.clicked.connect(self.next_img)
         self.prevImageBtn.clicked.connect(self.prev_img)
         self.predBtn.clicked.connect(lambda: self.predict_event())
-        self.changeFormatBtn.clicked.connect(lambda: self.change_save_format(next(btn_cycle_texts)))
-        self.saveBtn.clicked.connect(lambda: self.save(self.get_save_format()))
+        self.saveBtn.clicked.connect(self.save)
         self.classList.itemClicked.connect(self.highlight_clicked_item)
         self.classList.customContextMenuRequested.connect(self.show_tool_menu)
         self.fileList.itemDoubleClicked.connect(lambda item: self.switch_img(self.fileList.row(item)))
@@ -51,7 +52,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         elif event.key() == Qt.Key_Space:
             self.predict_event()
         elif event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_S:
-            self.save(self.get_save_format())
+            self.save()
 
         return super().keyPressEvent(event)
 
@@ -99,27 +100,13 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.pixmap = QPixmap.fromImage(QImage(image, width, height, bytesPerLine, QImage.Format_RGB888))
 
         self.graphicsView.set_pixmap(self.pixmap)
-        self.show_boxes(Path(self.fileList.item(index).text()))
+        self.show_annotations(Path(self.fileList.item(index).text()))
 
 
-    def show_boxes(self, file_path: Path) -> None:
-        """Load the label file next to the image, if any, and show its boxes.
-
-        Looks for <name>.txt (YOLO), then <name>.xml (Pascal VOC), then annotations.json (COCO)
-        in the image's folder.
-        """
-        width, height = self.pixmap.width(), self.pixmap.height()
-        coco_path = file_path.parent / "annotations.json"
-
-        boxes = []
-        if file_path.with_suffix(".txt").exists():
-            boxes = read_yolo(file_path.with_suffix(".txt"), self.classes, width, height)
-        elif file_path.with_suffix(".xml").exists():
-            boxes = read_voc(file_path.with_suffix(".xml"), width, height)
-        elif coco_path.exists():
-            boxes = read_coco(coco_path, file_path.name, self.classes, width, height)
-
-        self.scene.add_boxes(boxes)
+    def show_annotations(self, file_path: Path) -> None:
+        """Load the image's label file of the current save format, if any, and show its annotations."""
+        annotations = load_annotations(self.save_format, file_path, self.classes, self.pixmap.width(), self.pixmap.height())
+        self.scene.add_annotations(annotations)
 
 
     def next_img(self) -> None:
@@ -144,9 +131,9 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
 
 
     def predict_event(self) -> None:
-        """Turn the prompt points into a box with SAM.
+        """Turn the prompt points into a polygon with SAM.
 
-        The prompt points are removed after use, and the user is asked for the box's class.
+        The prompt points are removed after use, and the user is asked for the polygon's class.
         """
         if self.pixmap is None or self.segmenter is None:
             return
@@ -154,9 +141,9 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         points, labels = self.scene.take_prompt_points()
         if points:
             image_path = self.fileList.currentItem().text()
-            box = self.segmenter.predict_box(image_path, points, labels)
-            if box is not None:
-                self.scene.add_predicted_box(box)
+            annotation = self.segmenter.predict(image_path, points, labels)
+            if annotation is not None:
+                self.scene.add_predicted(annotation)
 
 
     def delete_event(self) -> None:
@@ -220,40 +207,40 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
             self.set_modified()
 
 
-    def change_save_format(self, format: str) -> None:
-        self.changeFormatBtn.setText(format)
+    def setup_format_menu(self) -> None:
+        """Turn the format button into a drop-down menu of all save formats, grouped by shape."""
+        menu = QMenu(self.changeFormatBtn)
+        group = QActionGroup(menu)
+        for title, formats in FORMAT_GROUPS.items():
+            header = menu.addAction(title)
+            header.setEnabled(False)
+            for format in formats:
+                action = menu.addAction(f"    {format.value}")
+                action.setCheckable(True)
+                action.setChecked(format == self.save_format)
+                action.triggered.connect(lambda checked, f=format: self.change_save_format(f))
+                group.addAction(action)
+            menu.addSeparator()
+
+        self.changeFormatBtn.setMenu(menu)
+        self.changeFormatBtn.setPopupMode(QToolButton.InstantPopup)
+        self.changeFormatBtn.setText(self.save_format.value)
 
 
-    def get_save_format(self) -> AutoLabelFormat:
-        return AutoLabelFormat[self.changeFormatBtn.text()]
+    def change_save_format(self, format: AutoLabelFormat) -> None:
+        self.save_format = format
+        self.changeFormatBtn.setText(format.value)
+        self.settings.setValue("format", format.value)
 
 
-    def save(self, format: AutoLabelFormat) -> None:
-        """Ask where to save, then write the current image's boxes in the chosen format."""
+    def save(self) -> None:
+        """Save the current image's annotations in the chosen format, into that format's sub-folder."""
         if self.pixmap is None:
             return
 
         image_path = Path(self.fileList.currentItem().text())
-        width, height = self.pixmap.width(), self.pixmap.height()
-        boxes = self.scene.get_boxes()
+        save_path = save_annotations(self.save_format, image_path, self.scene.get_annotations(),
+                                     self.classes, self.pixmap.width(), self.pixmap.height())
 
-        if format == AutoLabelFormat.YOLO:
-            default_path, file_filter = image_path.with_suffix(".txt"), "Text Files (*.txt)"
-        elif format == AutoLabelFormat.PascalVOC:
-            default_path, file_filter = image_path.with_suffix(".xml"), "XML Files (*.xml)"
-        else:
-            default_path, file_filter = image_path.parent / "annotations.json", "JSON Files (*.json)"
-
-        save_path, _ = QFileDialog.getSaveFileName(None, "Save File", str(default_path), file_filter)
-        if not save_path:
-            return
-
-        if format == AutoLabelFormat.YOLO:
-            write_yolo(Path(save_path), boxes, self.classes, width, height)
-        elif format == AutoLabelFormat.PascalVOC:
-            write_voc(Path(save_path), image_path, boxes, self.classes, width, height)
-        else:
-            write_coco(Path(save_path), image_path.name, boxes, self.classes, width, height)
-
-        print(f"Annotation to {save_path}")
+        self.statusbar.showMessage(f"Saved to {save_path.relative_to(image_path.parent).as_posix()}", 5000)
         self.is_modified = False

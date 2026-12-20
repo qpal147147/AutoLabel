@@ -6,9 +6,9 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtCore import Qt, QRectF, QPointF, QSize, pyqtSignal
 from PyQt5.QtWidgets import QGraphicsSceneMouseEvent
 
-from core.shapes import Box
+from core.shapes import Annotation
 from ui.classSelectionDialog import CategoryDialog
-from ui.graphicsItems import AlRectItem, AlPromptPoint
+from ui.graphicsItems import AlRectItem, AlPromptPoint, AlPolygonItem
 
 
 class AlGraphicsScene(QtWidgets.QGraphicsScene):
@@ -44,7 +44,7 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
             self.scaling = True
 
         item = self.itemAt(event.scenePos(), QtGui.QTransform())
-        if item is not None and isinstance(item, (AlRectItem, AlPromptPoint)):
+        if item is not None and isinstance(item, (AlRectItem, AlPromptPoint, AlPolygonItem)):
             self.selected_item = item
             self.dragging = True
 
@@ -89,7 +89,8 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
 
     def left_click_event(self, event: QGraphicsSceneMouseEvent) -> None:
         if self.dragging:
-            self.selected_item.setSelected(False)
+            if not isinstance(self.selected_item, AlPolygonItem):     # polygons stay selected to edit vertices
+                self.selected_item.setSelected(False)
             self.selected_item = None
             self.dragging = False
             self.scaling = False
@@ -116,49 +117,58 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
         return (self.pixmap_scene_rect.width() / self.ori_size.width(),
                 self.pixmap_scene_rect.height() / self.ori_size.height())
 
-    def get_boxes(self) -> List[Box]:
-        """Collect every labelled box, in the order of the class list.
+    def to_scene(self, x: float, y: float) -> QPointF:
+        scale_x, scale_y = self.get_scale()
+        return self.pixmap_scene_rect.topLeft() + QPointF(x * scale_x, y * scale_y)
 
-        The box position comes from rect() mapped to the scene, so moved boxes are included and
-        the pen width is not. The rect is normalized, clipped to the pixmap, and then scaled from
-        the shown pixmap to original image pixels.
+    def to_original(self, scene_pos: QPointF) -> Tuple[float, float]:
+        scale_x, scale_y = self.get_scale()
+        pos = scene_pos - self.pixmap_scene_rect.topLeft()
+        return pos.x() / scale_x, pos.y() / scale_y
+
+    def get_annotations(self) -> List[Annotation]:
+        """Collect every labelled annotation, in the order of the class list.
+
+        Positions are mapped through the item to the scene, so moved items are included. A box
+        uses rect() rather than boundingRect(), so the pen width is not, and is normalized and
+        clipped to the pixmap. Everything is then scaled from the shown pixmap to original pixels.
 
         Returns:
-            Boxes in original image pixels.
+            Annotations in original image pixels.
         """
-        scale_x, scale_y = self.get_scale()
-        origin = self.pixmap_scene_rect.topLeft()
-
-        boxes = []
+        annotations = []
         for row in range(self.class_list.count()):
             item = self.class_list.item(row).data(Qt.UserRole)
             if isinstance(item, AlRectItem):
                 rect = item.mapRectToScene(item.rect()).normalized().intersected(self.pixmap_scene_rect)
-                rect.translate(-origin)
-                boxes.append(Box(rect.left() / scale_x, rect.top() / scale_y,
-                                 rect.right() / scale_x, rect.bottom() / scale_y, item.classes))
-        return boxes
+                x1, y1 = self.to_original(rect.topLeft())
+                x2, y2 = self.to_original(rect.bottomRight())
+                annotations.append(Annotation.from_box(x1, y1, x2, y2, item.classes))
+            elif isinstance(item, AlPolygonItem):
+                parts = [[self.to_original(item.mapToScene(point)) for point in part] for part in item.parts]
+                annotations.append(Annotation(parts, item.classes))
+        return annotations
 
-    def create_rect_item(self, box: Box) -> AlRectItem:
-        """Create a rectangle item on the pixmap from a box in original image pixels."""
-        scale_x, scale_y = self.get_scale()
-        origin = self.pixmap_scene_rect.topLeft()
-
-        rect = QRectF(QPointF(box.x1 * scale_x, box.y1 * scale_y), QPointF(box.x2 * scale_x, box.y2 * scale_y))
-        item = AlRectItem(rect.translated(origin))
+    def create_item(self, annotation: Annotation) -> QGraphicsItem:
+        """Create the graphics item of an annotation: a box item for an axis-aligned rectangle, else a polygon item."""
+        if annotation.is_box():
+            x1, y1, x2, y2 = annotation.box()
+            item = AlRectItem(QRectF(self.to_scene(x1, y1), self.to_scene(x2, y2)))
+        else:
+            item = AlPolygonItem([[self.to_scene(x, y) for x, y in part] for part in annotation.parts])
         item.setParentItem(self.pixmap_item)
         return item
 
-    def add_boxes(self, boxes: List[Box]) -> None:
-        """Show boxes read from a label file. This is not a user change, so `modified` is not emitted."""
-        for box in boxes:
-            item = self.create_rect_item(box)
-            item.classes = box.classes
-            self.show_boxClass(box.classes, item)
+    def add_annotations(self, annotations: List[Annotation]) -> None:
+        """Show annotations read from a label file. This is not a user change, so `modified` is not emitted."""
+        for annotation in annotations:
+            item = self.create_item(annotation)
+            item.classes = annotation.classes
+            self.show_boxClass(annotation.classes, item)
 
-    def add_predicted_box(self, box: Box) -> None:
-        """Add a box predicted by SAM and ask the user for its class."""
-        self.label_box(self.create_rect_item(box))
+    def add_predicted(self, annotation: Annotation) -> None:
+        """Add a polygon predicted by SAM and ask the user for its class."""
+        self.label_box(self.create_item(annotation))
 
     def take_prompt_points(self) -> Tuple[List[List[float]], List[int]]:
         """Collect the prompt points for SAM and remove them from the scene.
@@ -167,16 +177,12 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
             points: [[x, y], ...] in original image pixels.
             labels: 1 for a positive point, 0 for a negative point.
         """
-        scale_x, scale_y = self.get_scale()
-        origin = self.pixmap_scene_rect.topLeft()
-
         points, labels, used = [], [], []
         for row in range(self.class_list.count()):
             list_item = self.class_list.item(row)
             item = list_item.data(Qt.UserRole)
             if isinstance(item, AlPromptPoint):
-                pos = item.scenePos() - origin
-                points.append([pos.x() / scale_x, pos.y() / scale_y])
+                points.append(list(self.to_original(item.scenePos())))
                 labels.append(1 if item.positive else 0)
                 used.append(list_item)
 
@@ -185,7 +191,7 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
 
         return points, labels
 
-    def label_box(self, item: AlRectItem) -> None:
+    def label_box(self, item: QGraphicsItem) -> None:
         classes = self.select_class()
         if classes is None:
             self.removeItem(item)

@@ -1,6 +1,11 @@
 # AutoLabel
-A simple box annotation tool for object detection, built with PyQt.
-It works like [LabelImg](https://github.com/heartexlabs/labelImg), and uses [SAM 2.1](https://github.com/facebookresearch/sam2) to draw boxes from a few clicks.
+A simple annotation tool for object detection and instance segmentation, built with PyQt.
+It works like [LabelImg](https://github.com/heartexlabs/labelImg), and uses [SAM 2.1](https://github.com/facebookresearch/sam2) to outline objects from a few clicks.
+
+## What's New
+- **2026-12-20**: Polygon and rotated box support, for instance segmentation and rotated object detection.
+- **2026-12-20**: Bug fixes and upgrade to SAM 2.1. Faster and more accurate labeling.
+- **2023-06-21**: First release. Quick object labeling with SAM.
 
 ## Features
 
@@ -8,23 +13,32 @@ It works like [LabelImg](https://github.com/heartexlabs/labelImg), and uses [SAM
 Drag on the image to draw a box, then pick a class.
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/annotate.gif" alt="Annotate" width="600" height="402">
 
-### Draw a box with SAM
+### Outline an object with SAM
 1. Left click on the object to add a green point (part of the object).
 2. Right click to add a red point (not part of the object).
-3. Press `Space` to get the box.
+3. Press `Space` to get the outline (polygon).
+
+Click a polygon to show its points. Drag a point to fix the outline.
 
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_1.gif" alt="Automated annotations" width="600" height="402">
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_2.gif" alt="Automated annotations" width="600" height="402">
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_3.gif" alt="Automated annotations" width="600" height="402">
 
 ### Save
-Three formats: `YOLO`, `Pascal VOC` and `COCO`. The default is `YOLO`.
-- YOLO: `image_name.txt`
-- Pascal VOC: `image_name.xml`
-- COCO: `annotations.json`, shared by all images in the folder.
+Click the format button to choose a format. Labels are saved in a folder next to the images.
+
+| Format | Saves | File |
+| :-- | :-- | :-- |
+| YOLO | Box | `yolo/image_name.txt` |
+| Pascal VOC | Box | `voc/image_name.xml` |
+| YOLO-seg | Polygon | `yolo_seg/image_name.txt` |
+| COCO | Box and polygon | `coco/annotations.json` |
+| YOLO-OBB | Rotated box | `yolo_obb/image_name.txt` |
+
+Box formats save the box around each polygon. YOLO folders also get a `classes.txt`.
 
 ### Load
-Put the label files in the same folder as the images. They are loaded when you open an image.
+When you open an image, its labels are loaded from the folder of the chosen format.
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/visualization.gif" alt="Visualization" width="600" height="402">
 
 ### Hotkeys
@@ -32,10 +46,10 @@ Put the label files in the same folder as the images. They are loaded when you o
 | :--: | :--: |
 | D | Next image |
 | A | Previous image |
-| Space | Get a box from the points (SAM) |
+| Space | Get the outline from the points (SAM) |
 | Del | Delete the selected item |
 | Ctrl + S | Save |
-| ↑→↓← | Move the selected box |
+| ↑→↓← | Move the selected item |
 
 ## Install
 ```bash
