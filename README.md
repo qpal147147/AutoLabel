@@ -26,6 +26,7 @@ Changing the format keeps the SAM outline, so you can label once and save in eve
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_1.gif" alt="Automated annotations" width="600" height="402">
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_2.gif" alt="Automated annotations" width="600" height="402">
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_3.gif" alt="Automated annotations" width="600" height="402">
+<img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/sam_4.gif" alt="Automated annotations" width="600" height="402">
 
 ### Save
 Click the format button to choose a format. Labels are saved in a folder next to the images.
