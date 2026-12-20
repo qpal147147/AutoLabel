@@ -1,20 +1,49 @@
 from typing import List, Optional, Tuple
 
-from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsItem, QGraphicsPolygonItem, QGraphicsPathItem
-from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QKeyEvent, QPolygonF, QPainterPath
+from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsItem, QGraphicsPolygonItem, QGraphicsPathItem, QGraphicsPixmapItem
+from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QKeyEvent, QPolygonF, QPainterPath, QPixmap
 from PyQt5.QtCore import Qt, QRectF, QLineF, QPoint, QPointF
 from PyQt5.QtWidgets import QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
 
 ARROW_OFFSETS = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
 HANDLE_SIZE = 8         # drawn size of a corner / vertex handle
 HANDLE_RADIUS = 9       # how close (inside or outside the shape) the mouse must be to grab a handle
+# Sizes are in screen pixels: lines and handles keep their size when the view is zoomed in.
 
 
-def add_handles(path: QPainterPath, points: List[QPointF]) -> QPainterPath:
+def view_zoom(item: QGraphicsItem) -> float:
+    """How much the view is zoomed in (1 = image fitted to the view)."""
+    scene = item.scene()
+    return scene.views()[0].transform().m11() if scene is not None and scene.views() else 1.0
+
+
+def screen_pen(color, width: float) -> QPen:
+    pen = QPen(color, width)
+    pen.setCosmetic(True)       # width in screen pixels, whatever the zoom
+    return pen
+
+
+def add_handles(path: QPainterPath, points: List[QPointF], radius: float) -> QPainterPath:
     """Add the grab area of each handle to a mouse selectable shape."""
     for point in points:
-        path.addRect(QRectF(point.x() - HANDLE_RADIUS, point.y() - HANDLE_RADIUS, 2 * HANDLE_RADIUS, 2 * HANDLE_RADIUS))
+        path.addRect(QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius))
     return path
+
+
+class AlPixmapItem(QGraphicsPixmapItem):
+    """The image, fitted to the view. When zoomed in, it paints the original image so it stays sharp."""
+
+    def __init__(self, scaled: QPixmap, original: QPixmap) -> None:
+        super().__init__(scaled)
+        self.original = original
+
+    # override
+    def paint(self, painter, option, widget=None) -> None:
+        if painter.worldTransform().m11() > 1:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.drawPixmap(self.boundingRect(), self.original, QRectF(self.original.rect()))
+        else:
+            super().paint(painter, option, widget)
 
 
 def notify_modified(item: QGraphicsItem) -> None:
@@ -65,6 +94,7 @@ class AlRectItem(QGraphicsRectItem):
                       QGraphicsItem.ItemSendsGeometryChanges |
                       QGraphicsItem.ItemIsFocusable)
         self.setAcceptHoverEvents(True)
+        self.setPen(screen_pen(Qt.black, 1))     # the outline drawn by QGraphicsRectItem.paint
         
         self.classes = None
         self.source = None              # the annotation shown (original pixels), until the shape is edited
@@ -82,11 +112,11 @@ class AlRectItem(QGraphicsRectItem):
             painter.restore()
         else:
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            painter.setPen(QPen(Qt.black, 2))
+            painter.setPen(screen_pen(Qt.black, 2))
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
             painter.drawRect(self.rect())
 
-            green_pen = QPen(Qt.green, HANDLE_SIZE)
+            green_pen = screen_pen(Qt.green, HANDLE_SIZE)
             for point in self.get_corner_points():
                 painter.setPen(green_pen)
                 painter.drawPoint(point)
@@ -113,7 +143,7 @@ class AlRectItem(QGraphicsRectItem):
     # override
     # mouse selectable range: the box, plus the corner handles (also just outside the box)
     def shape(self) -> QPainterPath:
-        return add_handles(super().shape(), self.get_corner_points())
+        return add_handles(super().shape(), self.get_corner_points(), HANDLE_RADIUS / view_zoom(self))
 
     def corner_at(self, pos: QPointF) -> Optional[str]:
         """Return the name of the corner within HANDLE_RADIUS of `pos` (item coordinates), if any."""
@@ -121,7 +151,7 @@ class AlRectItem(QGraphicsRectItem):
         corners = {"topleft": rect.topLeft(), "topright": rect.topRight(),
                    "bottomleft": rect.bottomLeft(), "bottomright": rect.bottomRight()}
         name, point = min(corners.items(), key=lambda kv: QLineF(pos, kv[1]).length())
-        return name if QLineF(pos, point).length() <= HANDLE_RADIUS else None
+        return name if QLineF(pos, point).length() <= HANDLE_RADIUS / view_zoom(self) else None
 
     # override
     def hoverMoveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
@@ -229,7 +259,8 @@ class AlPromptPoint(QGraphicsPolygonItem):
         self.setFlags(QGraphicsPolygonItem.ItemIsMovable | 
                       QGraphicsPolygonItem.ItemIsSelectable |
                       QGraphicsItem.ItemSendsGeometryChanges |
-                      QGraphicsItem.ItemIsFocusable)
+                      QGraphicsItem.ItemIsFocusable |
+                      QGraphicsItem.ItemIgnoresTransformations)     # same size on screen at any zoom
         self.initial_pos = self.pos()
         self.positive = positive
         self.color = Qt.green if positive else Qt.red
@@ -315,7 +346,8 @@ class AlPolygonItem(QGraphicsPathItem):
     def move_vertex(self, part_idx: int, point_idx: int, pos: QPointF) -> None:
         self.parts[part_idx][point_idx] = pos
 
-    def vertex_at(self, pos: QPointF, radius: float = HANDLE_RADIUS) -> Optional[Tuple[int, int]]:
+    def vertex_at(self, pos: QPointF) -> Optional[Tuple[int, int]]:
+        radius = HANDLE_RADIUS / view_zoom(self)
         for part_idx, part in enumerate(self.parts):
             for point_idx, point in enumerate(part):
                 if QLineF(pos, point).length() <= radius:
@@ -334,23 +366,24 @@ class AlPolygonItem(QGraphicsPathItem):
     def shape(self) -> QPainterPath:
         path = QPainterPath(self.path())
         if self.vertices_editable():
-            add_handles(path, [point for part in self.parts for point in part])
+            add_handles(path, [point for part in self.parts for point in part], HANDLE_RADIUS / view_zoom(self))
         return path
 
     # override
     def paint(self, painter, option, widget=None) -> None:
         if self.isSelected():
-            painter.setPen(QPen(QColor(18, 175, 252), 2))
+            painter.setPen(screen_pen(QColor(18, 175, 252), 2))
             painter.setBrush(QBrush(QColor(18, 175, 252, 90)))
             painter.drawPath(self.path())
 
-            painter.setPen(QPen(Qt.black, 1))
+            painter.setPen(screen_pen(Qt.black, 1))
             painter.setBrush(Qt.white)
+            size = HANDLE_SIZE / view_zoom(self)
             for part in self.parts:
                 for point in part:
-                    painter.drawRect(QRectF(point.x() - HANDLE_SIZE / 2, point.y() - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE))
+                    painter.drawRect(QRectF(point.x() - size / 2, point.y() - size / 2, size, size))
         else:
-            painter.setPen(QPen(Qt.black, 2))
+            painter.setPen(screen_pen(Qt.black, 2))
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
             painter.drawPath(self.path())
 
@@ -460,10 +493,10 @@ class AlRotatedRectItem(AlPolygonItem):
             painter.setBrush(QBrush(QColor(18, 175, 252, 170)))
             painter.drawPath(self.path())
         else:
-            painter.setPen(QPen(Qt.black, 2))
+            painter.setPen(screen_pen(Qt.black, 2))
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
             painter.drawPath(self.path())
 
-            painter.setPen(QPen(Qt.green, HANDLE_SIZE))
+            painter.setPen(screen_pen(Qt.green, HANDLE_SIZE))
             for point in self.parts[0]:
                 painter.drawPoint(point)

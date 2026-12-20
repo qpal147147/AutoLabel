@@ -57,6 +57,7 @@ When you open an image, its labels are loaded from the folder of the chosen form
 | Ctrl + Z | Undo |
 | Ctrl + Y | Redo |
 | ↑→↓← | Move the selected item |
+| Ctrl + Wheel | Zoom in or out (only for the current image) |
 
 ## Install
 ```bash

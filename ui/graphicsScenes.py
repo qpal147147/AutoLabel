@@ -44,7 +44,8 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
         if QCursor().shape() == Qt.PointingHandCursor:
             self.scaling = True
 
-        item = self.itemAt(event.scenePos(), QtGui.QTransform())
+        view_transform = self.views()[0].transform() if self.views() else QtGui.QTransform()
+        item = self.itemAt(event.scenePos(), view_transform)
         if item is not None and isinstance(item, (AlRectItem, AlPromptPoint, AlPolygonItem)):
             self.selected_item = item
             self.dragging = True
