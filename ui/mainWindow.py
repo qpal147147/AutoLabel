@@ -4,7 +4,7 @@ from pathlib import Path
 from PyQt5 import QtWidgets
 from PyQt5.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QAction, QActionGroup, QMessageBox, QListWidgetItem, QToolButton
 from PyQt5.QtGui import QKeyEvent, QPixmap, QImage, QIcon
-from PyQt5.QtCore import Qt, QPoint, QSettings
+from PyQt5.QtCore import Qt, QPoint, QSettings, QEvent, QObject
 import cv2
 
 from core.formats import AutoLabelFormat, FORMAT_GROUPS, FORMAT_SHAPES, label_path, save_annotations, load_annotations
@@ -32,6 +32,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         saved_format = self.settings.value("format", AutoLabelFormat.YOLO.value)
         self.save_format = next((f for f in AutoLabelFormat if f.value == saved_format), AutoLabelFormat.YOLO)
         self.setup_format_menu()
+        self.starLabel.installEventFilter(self)
 
         self.scene = self.graphicsView.setup(self.classList, self.classes)
         self.scene.modified.connect(self.on_edited)
@@ -264,6 +265,14 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
             item.setText(selected_classes)
             self.on_edited()
 
+
+    # override
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        # a word-wrapped label does not ask for the height it needs; without this it is cut off
+        if obj is self.starLabel and event.type() == QEvent.Resize:
+            obj.setMinimumHeight(0)     # heightForWidth() includes the current minimum
+            obj.setMinimumHeight(obj.heightForWidth(obj.width()))
+        return super().eventFilter(obj, event)
 
     def setup_format_menu(self) -> None:
         """Turn the format button into a drop-down menu of all save formats, grouped by shape."""
