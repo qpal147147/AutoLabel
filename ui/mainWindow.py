@@ -3,11 +3,12 @@ from pathlib import Path
 
 from PyQt5 import QtWidgets
 from PyQt5.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QAction, QActionGroup, QMessageBox, QListWidgetItem, QToolButton
-from PyQt5.QtGui import QKeyEvent, QPixmap, QImage
+from PyQt5.QtGui import QKeyEvent, QPixmap, QImage, QIcon
 from PyQt5.QtCore import Qt, QPoint, QSettings
 import cv2
 
-from core.formats import AutoLabelFormat, FORMAT_GROUPS, save_annotations, load_annotations
+from core.formats import AutoLabelFormat, FORMAT_GROUPS, label_path, save_annotations, load_annotations
+from core.history import History, same_state
 from ui.graphicsItems import AlPromptPoint
 import ui.autoLabel_ui as ui
 
@@ -23,13 +24,17 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.pixmap = None
         self.current_image_index = 0
         self.is_modified = False
+        self.history = History()
+        self.saved_state = []       # annotations as last loaded or saved
+        self.saved_icon = QIcon("icon/saved.png")
+        self.unsaved_icon = QIcon("icon/unsaved.png")
         self.settings = QSettings("AutoLabel", "AutoLabel")
         saved_format = self.settings.value("format", AutoLabelFormat.YOLO.value)
         self.save_format = next((f for f in AutoLabelFormat if f.value == saved_format), AutoLabelFormat.YOLO)
         self.setup_format_menu()
 
         self.scene = self.graphicsView.setup(self.classList, self.classes)
-        self.scene.modified.connect(self.set_modified)
+        self.scene.modified.connect(self.on_edited)
 
         self.openFileBtn.clicked.connect(self.open_file)
         self.openDirBtn.clicked.connect(self.open_dir)
@@ -37,6 +42,9 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.prevImageBtn.clicked.connect(self.prev_img)
         self.predBtn.clicked.connect(lambda: self.predict_event())
         self.saveBtn.clicked.connect(self.save)
+        self.undoBtn.clicked.connect(self.undo)
+        self.redoBtn.clicked.connect(self.redo)
+        self.update_undo_buttons()
         self.classList.itemClicked.connect(self.highlight_clicked_item)
         self.classList.customContextMenuRequested.connect(self.show_tool_menu)
         self.fileList.itemDoubleClicked.connect(lambda item: self.switch_img(self.fileList.row(item)))
@@ -53,11 +61,53 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
             self.predict_event()
         elif event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_S:
             self.save()
+        elif event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_Z:
+            self.undo()
+        elif event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_Y:
+            self.redo()
 
         return super().keyPressEvent(event)
 
-    def set_modified(self) -> None:
-        self.is_modified = True
+    def on_edited(self) -> None:
+        """Record an undo step after an edit, if the annotations really changed."""
+        if self.pixmap is not None and self.history.push(self.scene.get_annotations()):
+            self.update_modified_state()
+
+    def update_modified_state(self) -> None:
+        self.is_modified = not same_state(self.history.current(), self.saved_state)
+        self.update_file_icon(self.current_image_index)
+        self.update_undo_buttons()
+
+    def update_undo_buttons(self) -> None:
+        self.undoBtn.setEnabled(self.history.can_undo())
+        self.redoBtn.setEnabled(self.history.can_redo())
+
+    def undo(self) -> None:
+        state = self.history.undo()
+        if state is not None:
+            self.scene.set_annotations(state)
+            self.update_modified_state()
+
+    def redo(self) -> None:
+        state = self.history.redo()
+        if state is not None:
+            self.scene.set_annotations(state)
+            self.update_modified_state()
+
+    def update_file_icon(self, row: int) -> None:
+        """Green check if the image has a label file in the current format and no unsaved changes, else red cross."""
+        item = self.fileList.item(row)
+        if item is None:
+            return
+
+        saved = label_path(self.save_format, Path(item.text())).exists()
+        if row == self.current_image_index and self.is_modified:
+            saved = False
+        item.setIcon(self.saved_icon if saved else self.unsaved_icon)
+
+    def update_file_icons(self) -> None:
+        for row in range(self.fileList.count()):
+            self.update_file_icon(row)
 
     def open_file(self) -> None:
         if self.confirm_modified():
@@ -89,6 +139,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.fileList.clear()
         self.fileList.addItems(file_path)
         self.fileList.setCurrentItem(self.fileList.item(0))
+        self.update_file_icons()
 
 
     def show_image(self, index: int) -> None:
@@ -101,6 +152,12 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
 
         self.graphicsView.set_pixmap(self.pixmap)
         self.show_annotations(Path(self.fileList.item(index).text()))
+
+        self.saved_state = self.scene.get_annotations()
+        self.history.reset(self.saved_state)
+        self.is_modified = False
+        self.update_file_icons()
+        self.update_undo_buttons()
 
 
     def show_annotations(self, file_path: Path) -> None:
@@ -151,7 +208,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         if list_item is not None:
             self.scene.remove_list_item(list_item)
             self.unsetCursor()
-            self.set_modified()
+            self.on_edited()
 
 
     def confirm_modified(self) -> bool:
@@ -204,7 +261,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         if selected_classes is not None:
             item.data(Qt.UserRole).classes = selected_classes
             item.setText(selected_classes)
-            self.set_modified()
+            self.on_edited()
 
 
     def setup_format_menu(self) -> None:
@@ -231,6 +288,7 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         self.save_format = format
         self.changeFormatBtn.setText(format.value)
         self.settings.setValue("format", format.value)
+        self.update_file_icons()
 
 
     def save(self) -> None:
@@ -238,9 +296,11 @@ class AutoLabel(QtWidgets.QMainWindow, ui.Ui_AutoLabel):
         if self.pixmap is None:
             return
 
+        self.on_edited()        # make sure the latest state is recorded
         image_path = Path(self.fileList.currentItem().text())
         save_path = save_annotations(self.save_format, image_path, self.scene.get_annotations(),
                                      self.classes, self.pixmap.width(), self.pixmap.height())
 
         self.statusbar.showMessage(f"Saved to {save_path.relative_to(image_path.parent).as_posix()}", 5000)
-        self.is_modified = False
+        self.saved_state = self.history.current()
+        self.update_modified_state()

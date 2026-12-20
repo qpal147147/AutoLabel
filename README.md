@@ -37,6 +37,8 @@ Click the format button to choose a format. Labels are saved in a folder next to
 
 Box formats save the box around each polygon. YOLO folders also get a `classes.txt`.
 
+In the file list, a green check means the image is saved in the chosen format. A red cross means it is not saved, or has unsaved changes.
+
 ### Load
 When you open an image, its labels are loaded from the folder of the chosen format.
 <img src="https://github.com/qpal147147/AutoLabel/blob/main/samples/visualization.gif" alt="Visualization" width="600" height="402">
@@ -49,6 +51,8 @@ When you open an image, its labels are loaded from the folder of the chosen form
 | Space | Get the outline from the points (SAM) |
 | Del | Delete the selected item |
 | Ctrl + S | Save |
+| Ctrl + Z | Undo |
+| Ctrl + Y | Redo |
 | ↑→↓← | Move the selected item |
 
 ## Install

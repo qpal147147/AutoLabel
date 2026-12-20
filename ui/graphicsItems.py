@@ -157,7 +157,6 @@ class AlRectItem(QGraphicsRectItem):
         While resizing, the grabbed corner follows the mouse but is kept inside the parent
         pixmap, and the box never gets smaller than `minSize` pixels in either direction.
         """
-        notify_modified(self)
         if self.corner_grabbed:
             parent_rect = self.parentItem().boundingRect()
             rect = self.rect()
@@ -379,7 +378,6 @@ class AlPolygonItem(QGraphicsPathItem):
     # override
     def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         """Move the polygon, or drag the grabbed vertex, kept inside the parent pixmap."""
-        notify_modified(self)
         if self.vertex_grabbed is not None:
             parent_rect = self.mapRectFromParent(self.parentItem().boundingRect())
             pos = event.pos()

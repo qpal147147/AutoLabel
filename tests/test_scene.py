@@ -86,3 +86,15 @@ def test_take_prompt_points(scene):
     assert points == [[200, 100], [20, 40]]
     assert labels == [1, 0]
     assert scene.class_list.count() == 1        # only the box is left
+
+
+def test_set_annotations_replaces_shapes_but_keeps_prompt_points(scene):
+    scene.add_annotations([Annotation.from_box(0, 0, 100, 100, "dog")])
+    scene.create_prompt_point(True, QPointF(10, 10))
+
+    polygon = Annotation([[(100, 100), (500, 140), (300, 500)]], "dog")
+    scene.set_annotations([polygon])
+
+    assert [a.parts for a in scene.get_annotations()] == [polygon.parts]
+    points, labels = scene.take_prompt_points()
+    assert labels == [1]

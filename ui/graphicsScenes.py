@@ -12,7 +12,7 @@ from ui.graphicsItems import AlRectItem, AlPromptPoint, AlPolygonItem
 
 
 class AlGraphicsScene(QtWidgets.QGraphicsScene):
-    modified = pyqtSignal()     # the user changed a box ("changed" is already a QGraphicsScene signal)
+    modified = pyqtSignal()     # emitted when an edit is finished ("changed" is already a QGraphicsScene signal)
 
     def __init__(self, parent=None, class_list: QListWidget=None, classes: List[str]=None) -> None:
         super().__init__(parent=parent)
@@ -80,7 +80,8 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
             self.left_click_event(event)
 
         self.update()
-        return super().mouseReleaseEvent(event)
+        super().mouseReleaseEvent(event)
+        self.modified.emit()        # a drag, resize or vertex move ends here
 
     def right_click_event(self, event: QGraphicsSceneMouseEvent) -> None:
         mouse_pos = event.scenePos()
@@ -165,6 +166,16 @@ class AlGraphicsScene(QtWidgets.QGraphicsScene):
             item = self.create_item(annotation)
             item.classes = annotation.classes
             self.show_boxClass(annotation.classes, item)
+
+    def set_annotations(self, annotations: List[Annotation]) -> None:
+        """Replace all annotations (e.g. for undo). Prompt points are kept."""
+        for row in reversed(range(self.class_list.count())):
+            list_item = self.class_list.item(row)
+            if not isinstance(list_item.data(Qt.UserRole), AlPromptPoint):
+                self.remove_list_item(list_item)
+        self.selected_item = None
+        self.dragging = False
+        self.add_annotations(annotations)
 
     def add_predicted(self, annotation: Annotation) -> None:
         """Add a polygon predicted by SAM and ask the user for its class."""
