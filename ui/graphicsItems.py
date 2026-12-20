@@ -6,6 +6,15 @@ from PyQt5.QtCore import Qt, QRectF, QLineF, QPoint, QPointF
 from PyQt5.QtWidgets import QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
 
 ARROW_OFFSETS = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
+HANDLE_SIZE = 8         # drawn size of a corner / vertex handle
+HANDLE_RADIUS = 9       # how close (inside or outside the shape) the mouse must be to grab a handle
+
+
+def add_handles(path: QPainterPath, points: List[QPointF]) -> QPainterPath:
+    """Add the grab area of each handle to a mouse selectable shape."""
+    for point in points:
+        path.addRect(QRectF(point.x() - HANDLE_RADIUS, point.y() - HANDLE_RADIUS, 2 * HANDLE_RADIUS, 2 * HANDLE_RADIUS))
+    return path
 
 
 def notify_modified(item: QGraphicsItem) -> None:
@@ -24,7 +33,8 @@ def nudge(item: QGraphicsItem, event: QKeyEvent) -> None:
 def limit_to_parent(item: QGraphicsItem, initial_pos: QPointF, value: QPointF) -> QPointF:
     """Return the new position, shifted back so the item stays inside its parent pixmap."""
     delta = value - initial_pos
-    new_rect = item.mapRectToScene(item.boundingRect().translated(delta))
+    content = item.content_rect() if hasattr(item, "content_rect") else item.boundingRect()    # without handles
+    new_rect = item.mapRectToScene(content.translated(delta))
     parent_rect = item.mapRectToScene(item.parentItem().boundingRect())
 
     if parent_rect.contains(new_rect):
@@ -76,7 +86,7 @@ class AlRectItem(QGraphicsRectItem):
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
             painter.drawRect(self.rect())
 
-            green_pen = QPen(Qt.green, 5)
+            green_pen = QPen(Qt.green, HANDLE_SIZE)
             for point in self.get_corner_points():
                 painter.setPen(green_pen)
                 painter.drawPoint(point)
@@ -93,27 +103,29 @@ class AlRectItem(QGraphicsRectItem):
         self.setCursor(Qt.OpenHandCursor)
         return super().hoverEnterEvent(event)
     
+    def content_rect(self) -> QRectF:
+        return self.rect().normalized()
+
+    # override
+    def boundingRect(self) -> QRectF:
+        return super().boundingRect().adjusted(-HANDLE_RADIUS, -HANDLE_RADIUS, HANDLE_RADIUS, HANDLE_RADIUS)
+
+    # override
+    # mouse selectable range: the box, plus the corner handles (also just outside the box)
+    def shape(self) -> QPainterPath:
+        return add_handles(super().shape(), self.get_corner_points())
+
+    def corner_at(self, pos: QPointF) -> Optional[str]:
+        """Return the name of the corner within HANDLE_RADIUS of `pos` (item coordinates), if any."""
+        rect = self.rect()
+        corners = {"topleft": rect.topLeft(), "topright": rect.topRight(),
+                   "bottomleft": rect.bottomLeft(), "bottomright": rect.bottomRight()}
+        name, point = min(corners.items(), key=lambda kv: QLineF(pos, kv[1]).length())
+        return name if QLineF(pos, point).length() <= HANDLE_RADIUS else None
+
     # override
     def hoverMoveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
-        mouse_pos = event.scenePos()
-        rect = self.boundingRect()
-        near_corner = False
-        
-        positions = [self.mapToScene(rect.topLeft()), 
-                     self.mapToScene(rect.topRight()), 
-                     self.mapToScene(rect.bottomRight()), 
-                     self.mapToScene(rect.bottomLeft())]
-        
-        for pos in positions:
-            if QLineF(mouse_pos, pos).length() <= 10:
-                near_corner = True
-                self.setCursor(Qt.PointingHandCursor)
-                break
-
-        if not near_corner:
-            self.setCursor(Qt.OpenHandCursor)
-
-
+        self.setCursor(Qt.PointingHandCursor if self.corner_at(event.pos()) else Qt.OpenHandCursor)
         return super().hoverMoveEvent(event)
 
     # override
@@ -132,21 +144,8 @@ class AlRectItem(QGraphicsRectItem):
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         if event.button() == Qt.LeftButton:
             self.setCursor(Qt.ClosedHandCursor)
-            mouse_pos = event.pos()
-            rect = self.rect()
-            mouseRange = 10
-            
-            if mouse_pos.x() <= rect.left() + mouseRange and mouse_pos.y() <= rect.top() + mouseRange:
-                self.corner_grabbed = "topleft"
-            elif mouse_pos.x() >= rect.right() - mouseRange and mouse_pos.y() <= rect.top() + mouseRange:
-                self.corner_grabbed = "topright"
-            elif mouse_pos.x() <= rect.left() + mouseRange and mouse_pos.y() >= rect.bottom() - mouseRange:
-                self.corner_grabbed = "bottomleft"
-            elif mouse_pos.x() >= rect.right() - mouseRange and mouse_pos.y() >= rect.bottom() - mouseRange:
-                self.corner_grabbed = "bottomright"
-            else:
-                self.corner_grabbed = None
-            
+            self.corner_grabbed = self.corner_at(event.pos())
+
             if self.corner_grabbed is not None:
                 self.setFlag(QGraphicsItem.ItemIsMovable, False)
 
@@ -176,7 +175,7 @@ class AlRectItem(QGraphicsRectItem):
                 corner_actions[self.corner_grabbed](event.pos())
 
             # limit maximum range
-            if not parent_rect.contains(self.mapRectToScene(self.boundingRect())):
+            if not parent_rect.contains(self.mapRectToScene(self.content_rect())):
                 if mouse_pos.x() < parent_rect.left():
                     delta = mouse_pos.x() - parent_rect.left()
                     rect.setLeft(rect.left() - delta)
@@ -316,25 +315,26 @@ class AlPolygonItem(QGraphicsPathItem):
     def move_vertex(self, part_idx: int, point_idx: int, pos: QPointF) -> None:
         self.parts[part_idx][point_idx] = pos
 
-    def vertex_at(self, pos: QPointF, radius: float = 6) -> Optional[Tuple[int, int]]:
+    def vertex_at(self, pos: QPointF, radius: float = HANDLE_RADIUS) -> Optional[Tuple[int, int]]:
         for part_idx, part in enumerate(self.parts):
             for point_idx, point in enumerate(part):
                 if QLineF(pos, point).length() <= radius:
                     return part_idx, point_idx
         return None
 
+    def content_rect(self) -> QRectF:
+        return self.path().boundingRect()
+
     # override
     def boundingRect(self) -> QRectF:
-        return super().boundingRect().adjusted(-4, -4, 4, 4)     # room for the vertex handles
+        return super().boundingRect().adjusted(-HANDLE_RADIUS, -HANDLE_RADIUS, HANDLE_RADIUS, HANDLE_RADIUS)
 
     # override
     # mouse selectable range: the polygon, plus the vertex handles when selected
     def shape(self) -> QPainterPath:
         path = QPainterPath(self.path())
         if self.vertices_editable():
-            for part in self.parts:
-                for point in part:
-                    path.addRect(QRectF(point.x() - 6, point.y() - 6, 12, 12))
+            add_handles(path, [point for part in self.parts for point in part])
         return path
 
     # override
@@ -348,7 +348,7 @@ class AlPolygonItem(QGraphicsPathItem):
             painter.setBrush(Qt.white)
             for part in self.parts:
                 for point in part:
-                    painter.drawRect(QRectF(point.x() - 3, point.y() - 3, 6, 6))
+                    painter.drawRect(QRectF(point.x() - HANDLE_SIZE / 2, point.y() - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE))
         else:
             painter.setPen(QPen(Qt.black, 2))
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
@@ -464,6 +464,6 @@ class AlRotatedRectItem(AlPolygonItem):
             painter.setBrush(QBrush(QColor(255, 0, 0, 40)))
             painter.drawPath(self.path())
 
-            painter.setPen(QPen(Qt.green, 5))
+            painter.setPen(QPen(Qt.green, HANDLE_SIZE))
             for point in self.parts[0]:
                 painter.drawPoint(point)

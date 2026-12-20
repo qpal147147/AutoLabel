@@ -166,3 +166,31 @@ def test_rotated_box_repeated_drags_do_not_skew():
     for i in range(4):
         a, b = c[(i + 1) % 4] - c[i], c[(i + 3) % 4] - c[i]
         assert abs(QPointF.dotProduct(a, b)) < 1e-6
+
+
+def drag(scene, start, end):
+    """Drag with the left mouse button from `start` to `end` (scene coordinates) through a real view."""
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QGraphicsView
+    view = QGraphicsView(scene)
+    view.resize(SCALED_W + 50, SCALED_H + 50)
+    view.show()
+    viewport = view.viewport()
+    start, end = view.mapFromScene(QPointF(*start)), view.mapFromScene(QPointF(*end))
+    QTest.mousePress(viewport, Qt.LeftButton, Qt.NoModifier, start)
+    # QTest.mouseMove sends no button state offscreen, so send the move event directly
+    QApplication.sendEvent(viewport, QMouseEvent(QEvent.MouseMove, end, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    QTest.mouseRelease(viewport, Qt.LeftButton, Qt.NoModifier, end)
+    view.setScene(None)         # the scene is freed after the test; the view must not paint it later
+
+
+@pytest.mark.parametrize("offset", [(-6, -6), (5, 5)])      # just outside / just inside the corner
+def test_corner_grab_near_handle_resizes_instead_of_drawing(scene, offset):
+    add(scene, QRectF(100, 100, 100, 80))
+    drag(scene, (100 + offset[0], 100 + offset[1]), (80, 70))
+    rects = [i for i in scene.items() if isinstance(i, AlRectItem)]
+    assert len(rects) == 1                                   # no new box was drawn
+    assert rects[0].shape_edited
+    assert coords(scene.get_annotations()[0])[2:] == (400, 360)     # the opposite corner stayed
