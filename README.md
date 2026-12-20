@@ -62,7 +62,16 @@ conda activate autolabel
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install --no-build-isolation -r requirements.txt
 ```
-The SAM 2.1 model is downloaded the first time you run the program.
+The SAM 2.1 model is downloaded to `checkpoints/` the first time you run the program.
+
+Without internet, download the model yourself and put it in `checkpoints/`:
+
+| `--model` | File |
+| :-- | :-- |
+| tiny | [sam2.1_hiera_tiny.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt) |
+| small | [sam2.1_hiera_small.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt) |
+| base-plus | [sam2.1_hiera_base_plus.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt) |
+| large | [sam2.1_hiera_large.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt) |
 
 ## Usage
 1. Edit `classes.txt`, one class per line.
