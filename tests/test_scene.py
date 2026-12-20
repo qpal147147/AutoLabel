@@ -186,7 +186,7 @@ def drag(scene, start, end):
     view.setScene(None)         # the scene is freed after the test; the view must not paint it later
 
 
-@pytest.mark.parametrize("offset", [(-6, -6), (5, 5)])      # just outside / just inside the corner
+@pytest.mark.parametrize("offset", [(-6, -6), (5, 5), (-13, -13)])    # outside / inside / 18px from the corner
 def test_corner_grab_near_handle_resizes_instead_of_drawing(scene, offset):
     add(scene, QRectF(100, 100, 100, 80))
     drag(scene, (100 + offset[0], 100 + offset[1]), (80, 70))
@@ -194,3 +194,9 @@ def test_corner_grab_near_handle_resizes_instead_of_drawing(scene, offset):
     assert len(rects) == 1                                   # no new box was drawn
     assert rects[0].shape_edited
     assert coords(scene.get_annotations()[0])[2:] == (400, 360)     # the opposite corner stayed
+
+
+def test_vertex_at_picks_the_nearest_vertex():
+    item = AlPolygonItem([[QPointF(0, 0), QPointF(12, 0), QPointF(12, 50), QPointF(0, 50)]])
+    assert item.vertex_at(QPointF(8, 1)) == (0, 1)     # both corners are in range; (12, 0) is nearer
+    assert item.vertex_at(QPointF(6, 30)) is None      # far from every vertex

@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
 
 ARROW_OFFSETS = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
 HANDLE_SIZE = 8         # drawn size of a corner / vertex handle
-HANDLE_RADIUS = 9       # how close (inside or outside the shape) the mouse must be to grab a handle
+HANDLE_RADIUS = 20      # how close (inside or outside the shape) the mouse must be to grab a handle
 # Sizes are in screen pixels: lines and handles keep their size when the view is zoomed in.
 
 
@@ -347,12 +347,15 @@ class AlPolygonItem(QGraphicsPathItem):
         self.parts[part_idx][point_idx] = pos
 
     def vertex_at(self, pos: QPointF) -> Optional[Tuple[int, int]]:
+        """Return (part index, point index) of the vertex nearest to `pos`, if within HANDLE_RADIUS."""
         radius = HANDLE_RADIUS / view_zoom(self)
+        nearest, nearest_dist = None, radius
         for part_idx, part in enumerate(self.parts):
             for point_idx, point in enumerate(part):
-                if QLineF(pos, point).length() <= radius:
-                    return part_idx, point_idx
-        return None
+                dist = QLineF(pos, point).length()
+                if dist <= nearest_dist:
+                    nearest, nearest_dist = (part_idx, point_idx), dist
+        return nearest
 
     def content_rect(self) -> QRectF:
         return self.path().boundingRect()
